@@ -1,0 +1,1744 @@
+#!/usr/bin/env python3
+"""Desktop Buddy: a different cartoon pet drops by with news, facts and tiny breaks.
+
+Run it:              python3 buddy.py
+Call a pet over:     run it again while it's already running
+Try one thing:       python3 buddy.py --kind riddle
+"""
+import argparse
+import json
+import math
+import os
+import random
+import subprocess
+import sys
+import time
+from datetime import date, timedelta
+from urllib.parse import urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SETTINGS = os.path.join(HERE, "settings.json")
+PROGRESS = os.path.join(HERE, "progress.json")  # hearts, breaks and puzzles
+SAVED = os.path.join(HERE, "saved.json")       # things you starred
+HISTORY = os.path.join(HERE, "history.json")   # what you've already seen
+SOUNDS = os.path.join(HERE, "sounds")
+FOUND = os.path.join(HERE, "found.json")       # what was collected online
+
+# Wayland doesn't let apps place their own windows, so run through XWayland.
+# Work in real pixels (GDK_SCALE=1) and scale ourselves, which keeps the art sharp.
+os.environ["GDK_BACKEND"] = "x11"
+if "BUDDY_SCALE" not in os.environ:
+    env = {k: v for k, v in os.environ.items() if k != "GDK_SCALE"}
+    probe = ("import gi;gi.require_version('Gdk','3.0');from gi.repository import Gdk;"
+             "d=Gdk.Display.get_default();print((d.get_primary_monitor() or d.get_monitor(0)).get_scale_factor())")
+    try:
+        found = subprocess.run([sys.executable, "-c", probe], env=env, capture_output=True,
+                               text=True, timeout=15).stdout.strip()
+    except subprocess.TimeoutExpired:
+        found = ""
+    os.environ["BUDDY_SCALE"] = found if found.isdigit() else "1"
+os.environ["GDK_SCALE"] = "1"
+S = int(os.environ["BUDDY_SCALE"])
+
+import cairo  # noqa: E402
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
+
+import content as C  # noqa: E402
+import pets as P  # noqa: E402
+import sounds  # noqa: E402
+
+SIZE = 136 * S             # how big a pet is on screen
+FOOT = SIZE * (P.UNITS - P.GROUND) / P.UNITS
+FPS = 30
+NEXT, BYE = "next", "bye"
+BALL = 40 * S
+GRAVITY = 1700 * S
+# Hearts needed to unlock each outfit
+UNLOCKS = {"bow": 5, "scarf": 15, "flower": 30, "shades": 50, "party": 80, "crown": 120}
+PAD = 14 * S               # room around a card for its shadow
+INK, SOFT = "#33293D", "#776C82"
+
+
+def tint(colour, k):
+    return P.mix_hex(colour, "#FFFFFF", k)
+
+
+def make_css():
+    css = f"""
+window {{ background: transparent; }}
+.card {{ background: #FFFFFF; border: {2.5*S}px solid {INK}; border-radius: {20*S}px;
+  padding: {13*S}px {16*S}px {15*S}px; margin: {PAD}px; box-shadow: 0 {4*S}px {10*S}px rgba(40,25,55,0.28); }}
+.card label {{ color: {INK}; font-family: "Ubuntu Sans", "Ubuntu", sans-serif; font-size: {15*S}px; }}
+.card label.who {{ color: {SOFT}; font-size: {12*S}px; }}
+.card label.head {{ font-size: {21*S}px; font-weight: 800; }}
+.card label.note {{ color: {SOFT}; font-size: {13*S}px; }}
+.card label.emoji {{ font-size: {38*S}px; }}
+.card label.count {{ font-size: {40*S}px; font-weight: 800; }}
+.card label.chip {{ color: #FFFFFF; font-size: {12*S}px; font-weight: bold; border-radius: {11*S}px; padding: {3*S}px {10*S}px; }}
+.card button {{ background: #F3EFF6; border: none; border-radius: {14*S}px; padding: {7*S}px {14*S}px;
+  box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; min-height: 0; min-width: 0; outline: none;
+  transition: background 120ms; }}
+.card button label {{ font-weight: bold; font-size: {14*S}px; }}
+.card button:hover {{ background: #E6DFEC; }}
+.card button:active {{ background: #D9CFE1; }}
+.card button.round {{ padding: 0; border-radius: {12*S}px; min-width: {24*S}px; min-height: {24*S}px; background: transparent; }}
+.card button.round:hover {{ background: #F0EAF4; }}
+.card button.round label {{ font-size: {16*S}px; color: {SOFT}; }}
+.card button.right, .card button.right:disabled {{ background: #CFEFD9; }}
+.card button.wrong, .card button.wrong:disabled {{ background: #FBD8D6; }}
+.card button:disabled label {{ color: {INK}; }}
+.card button.time.on {{ background: {INK}; }}
+.card button.time.on label {{ color: #FFFFFF; }}
+.card button.switch {{ background: transparent; padding: {4*S}px {6*S}px; border-radius: {10*S}px; }}
+.card button.switch:hover {{ background: #F5F1F8; }}
+.card button.switch label {{ font-weight: normal; }}
+.card button.star label {{ font-size: {18*S}px; }}
+.card button.star.on label {{ color: #E8A100; }}
+window.library {{ background: #FFFFFF; }}
+.library label {{ color: {INK}; font-family: "Ubuntu Sans", "Ubuntu", sans-serif; font-size: {15*S}px; }}
+.library label.head {{ font-size: {21*S}px; font-weight: 800; }}
+.library label.note {{ color: {SOFT}; font-size: {13*S}px; }}
+.library button {{ background: #F3EFF6; border: none; border-radius: {14*S}px; padding: {7*S}px {14*S}px; box-shadow: none;
+  text-shadow: none; min-height: 0; min-width: 0; }}
+.library button label {{ font-weight: bold; font-size: {14*S}px; }}
+.library button:hover {{ background: #E6DFEC; }}
+.library button.tab.on, .library button.main {{ background: {INK}; }}
+.library button.tab.on label, .library button.main label {{ color: #FFFFFF; }}
+.library button:focus {{ box-shadow: 0 0 0 {2*S}px #8FB3EA; }}
+.library label.chip {{ color: #FFFFFF; font-size: {12*S}px; font-weight: bold; border-radius: {11*S}px; padding: {3*S}px {10*S}px; }}
+.library button:disabled {{ background: #FAF8FC; }}
+.library button:disabled label {{ color: #8A8094; font-weight: normal; }}
+.library .row {{ background: #FAF8FC; border-radius: {14*S}px; padding: {12*S}px {14*S}px; }}
+.library entry {{ background: #FFFFFF; color: {INK}; border: {2*S}px solid #D9CFE1; border-radius: {14*S}px;
+  padding: {7*S}px {12*S}px; font-size: {15*S}px; box-shadow: none; min-height: 0; caret-color: {INK}; }}
+.library entry:focus {{ border-color: #3F73C4; }}
+.library scrolledwindow, .library viewport {{ background: transparent; border: none; }}
+.card .track {{ background: #ECE7F0; border-radius: {4*S}px; min-height: {8*S}px; }}
+.card .bar {{ border-radius: {4*S}px; min-height: {8*S}px; }}
+"""
+    for i, (colour, _) in enumerate(C.GROUPS.values()):
+        css += f"""
+.card .chip.g{i}, .library .chip.g{i} {{ background: {colour}; }}
+.card .bar.g{i} {{ background: {colour}; }}
+.card button.go.g{i} {{ background: {colour}; }}
+.card button.go.g{i} label {{ color: #FFFFFF; }}
+.card button.go.g{i}:hover {{ background: {P.mix_hex(colour, "#000000", 0.14)}; }}
+.card button.pick.g{i} {{ background: {tint(colour, 0.86)}; }}
+.card button.pick.g{i}:hover {{ background: {tint(colour, 0.7)}; }}
+"""
+    for pet, k in P.PETS.items():
+        css += f".card.{pet} {{ border-color: {k['line']}; }}\n"
+    return css
+
+
+def group_class(kind):
+    return next(f"g{i}" for i, (_, kinds) in enumerate(C.GROUPS.values()) if kind in kinds)
+
+
+def to_pixbuf(im):
+    return GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(im.tobytes()), GdkPixbuf.Colorspace.RGB,
+                                           True, 8, im.width, im.height, im.width * 4)
+
+
+def picture(w, h, paint):
+    """Draw a small image with cairo and wrap it in a widget."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, round(w * S), round(h * S))
+    c = cairo.Context(surface)
+    c.scale(S, S)
+    paint(c)
+    return Gtk.Image.new_from_pixbuf(to_pixbuf(P.to_image(surface)))
+
+
+def tail_picture(line):
+    def paint(c):
+        c.move_to(3, 0)
+        c.curve_to(9, 5, 10, 13, 13, 18)
+        c.curve_to(19, 14, 25, 8, 27, 0)
+        c.set_source_rgb(1, 1, 1)
+        c.fill_preserve()
+        c.set_source_rgb(*P.rgb(line))
+        c.set_line_width(2.5)
+        c.set_line_join(cairo.LINE_JOIN_ROUND)
+        c.stroke()
+        c.rectangle(4.9, 0, 20.4, 3.2)       # open the seam into the card
+        c.set_source_rgb(1, 1, 1)
+        c.fill()
+    return picture(30, 21, paint)
+
+
+def switch_picture(on, colour):
+    def paint(c):
+        c.arc(10, 10, 9, math.pi / 2, math.pi * 1.5)
+        c.arc(24, 10, 9, -math.pi / 2, math.pi / 2)
+        c.close_path()
+        c.set_source_rgb(*P.rgb(colour if on else "#CFC7D6"))
+        c.fill()
+        c.arc(24 if on else 10, 10, 6.6, 0, math.tau)
+        c.set_source_rgb(1, 1, 1)
+        c.fill()
+    return picture(34, 20, paint)
+
+
+def styled(widget, *classes):
+    for name in classes:
+        if name:
+            widget.get_style_context().add_class(name)
+    return widget
+
+
+def make_label(text, *classes, width=36):
+    lab = Gtk.Label(xalign=0)
+    lab.set_text(text)
+    lab.set_line_wrap(True)
+    lab.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    lab.set_max_width_chars(width)
+    return styled(lab, *classes)
+
+
+def make_button(text, action, *classes, left=False):
+    b = Gtk.Button()
+    lab = Gtk.Label(label=text, xalign=0 if left else 0.5)
+    b.add(lab)
+    b.set_can_focus(False)
+    b.connect("clicked", lambda _b: action())
+    return styled(b, *classes)
+
+
+def open_link(url):
+    try:
+        Gio.AppInfo.launch_default_for_uri(url, None)
+    except GLib.Error as e:
+        print("couldn't open the link:", e.message)
+
+
+class Popup(Gtk.Window):
+    """A borderless, see-through window that floats on top and never takes focus."""
+
+    def __init__(self):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.set_visual(self.get_screen().get_rgba_visual())
+        self.set_app_paintable(True)
+        self.set_accept_focus(False)
+        self.set_resizable(False)
+
+
+class Sprite(Popup):
+    """A window showing one picture, cropped where it passes the screen edges."""
+
+    def __init__(self, area):
+        super().__init__()
+        self.area, self.shape, self.spot = area, None, None
+        self.pic = Gtk.Image()
+        self.add(self.pic)
+
+    def clear(self):
+        self.hide()
+        self.shape = self.spot = None
+        if self.get_window():
+            self.get_window().set_cursor(None)
+
+    def paint(self, pic, x, y):
+        """Show a pixbuf with its top-left corner at x, y."""
+        x, y = round(x), round(y)
+        w, h = pic.get_width(), pic.get_height()
+        ax, _, aw, _ = self.area
+        left, right = max(0, ax - x), max(0, x + w - ax - aw)
+        if left + right >= w:
+            self.clear()
+            return
+        if left or right:
+            w -= left + right
+            pic = pic.new_subpixbuf(left, 0, w, h)
+            x += left
+        if pic is not self.pic.get_pixbuf():
+            self.pic.set_from_pixbuf(pic)
+        if (w, h) != self.shape:
+            self.resize(w, h)
+            self.shape = (w, h)
+        if (x, y) != self.spot:
+            self.move(x, y)
+            self.spot = (x, y)
+        if not self.get_visible():
+            self.show_all()
+
+
+class Progress:
+    """Hearts earned together, breaks taken and puzzles solved."""
+
+    def __init__(self, path):
+        self.path, self.hearts, self.solved, self.breaks = path, 0, 0, {}
+        try:
+            with open(path) as f:
+                d = json.load(f)
+            self.hearts, self.solved = int(d["hearts"]), int(d["solved"])
+            self.breaks = {str(k): int(v) for k, v in d["breaks"].items()}
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+
+    def add(self, hearts=0, solved=0, breaks=0):
+        """Add to the totals. Returns the name of an outfit if this unlocked one."""
+        before = self.hearts
+        self.hearts += hearts
+        self.solved += solved
+        if breaks:
+            day = date.today().isoformat()
+            self.breaks[day] = self.breaks.get(day, 0) + breaks
+        Buddy.write(self.path, dict(hearts=self.hearts, solved=self.solved, breaks=self.breaks))
+        return next((P.OUTFITS[k] for k, need in UNLOCKS.items() if before < need <= self.hearts), None)
+
+    def today(self):
+        return self.breaks.get(date.today().isoformat(), 0)
+
+    def streak(self):
+        """Days in a row with a break. Today only counts once you've taken one."""
+        day, n = date.today(), 0
+        if not self.breaks.get(day.isoformat()):
+            day -= timedelta(days=1)
+        while self.breaks.get(day.isoformat()):
+            n, day = n + 1, day - timedelta(days=1)
+        return n
+
+
+def some(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+class Library(Gtk.Window):
+    """A regular window for saved items and topics, since those need scrolling and typing."""
+    IDEAS = ("React", "Startups", "Cybersecurity", "Cricket", "Space", "Gaming", "Climate", "Movies")
+
+    def __init__(self, app):
+        super().__init__(title="Desktop Buddy")
+        self.app, self.page = app, "saved"
+        styled(self, "library")
+        self.set_default_size(520 * S, 560 * S)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.connect("delete-event", lambda *_: self.hide() or True)
+        self.connect("key-press-event", lambda _w, e: self.hide() or True if e.keyval == Gdk.KEY_Escape else False)
+
+    def open(self, page):
+        self.page = page
+        self.build()
+        self.show_all()
+        self.present_with_time(Gtk.get_current_event_time())
+        if page == "topics":
+            self.entry.grab_focus()
+
+    def build(self):
+        if self.get_child():
+            self.get_child().destroy()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14 * S)
+        box.set_border_width(20 * S)
+        tabs = Gtk.Box(spacing=8 * S)
+        for page, name in (("play", "Play now"), ("saved", f"Saved ({len(self.app.saved)})"), ("topics", "My topics"), ("friends", "Friends")):
+            tabs.pack_start(make_button(name, lambda p=page: self.open(p), "tab", "on" if page == self.page else None),
+                            False, False, 0)
+        box.pack_start(tabs, False, False, 0)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10 * S)
+        scroll.add(rows)
+        {"play": self.play_page, "saved": self.saved_page, "topics": self.topics_page, "friends": self.friends_page}[self.page](box, rows)
+        box.pack_start(scroll, True, True, 0)
+        self.add(box)
+        box.show_all()
+
+    def play_page(self, _box, rows):
+        rows.pack_start(make_label("Pick anything and a pet will come over with it.", "note"), False, False, 0)
+        for i in (3, 1, 2, 0):                         # games first
+            name, (_, kinds) = list(C.GROUPS.items())[i]
+            chip = styled(Gtk.Label(label=name), "chip", f"g{i}")
+            chip.set_halign(Gtk.Align.START)
+            rows.pack_start(chip, False, False, 0)
+            grid = Gtk.Grid(column_spacing=8 * S, row_spacing=8 * S, column_homogeneous=True)
+            for n, kind in enumerate(kinds):
+                grid.attach(make_button(C.KINDS[kind], lambda k=kind: self.start(k)), n % 3, n // 3, 1, 1)
+            rows.pack_start(grid, False, False, 0)
+
+    def start(self, kind):
+        self.hide()
+        self.app.play(kind)
+
+    def saved_page(self, _box, rows):
+        if not self.app.saved:
+            rows.pack_start(make_label("Nothing saved yet. Click the ☆ on a pet's bubble to keep something here.",
+                                       "note", width=52), False, False, 0)
+        for item in reversed(self.app.saved):
+            row = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6 * S), "row")
+            row.pack_start(make_label(item["title"], width=52), False, False, 0)
+            if item.get("text"):
+                row.pack_start(make_label(item["text"], "note", width=58), False, False, 0)
+            line = Gtk.Box(spacing=8 * S)
+            line.pack_start(make_label(f"{C.KINDS.get(item['kind'], '')} · {item['when']}", "note"), True, True, 0)
+            line.pack_end(make_button("Remove", lambda i=item: (self.app.toggle_saved(i), self.build())), False, False, 0)
+            if item.get("url"):
+                line.pack_end(make_button("Open", lambda i=item: open_link(i["url"]), "main"), False, False, 0)
+            row.pack_start(line, False, False, 0)
+            rows.pack_start(row, False, False, 0)
+
+    def topics_page(self, box, rows):
+        box.pack_start(make_label("Pets will bring you news about anything you add here. "
+                                  "Topics are looked up on Google News.", "note", width=58), False, False, 0)
+        line = Gtk.Box(spacing=8 * S)
+        self.entry = Gtk.Entry(placeholder_text="Add a topic, like React or cricket", max_length=40)
+        self.entry.connect("activate", lambda e: self.add_topic(e.get_text()))
+        line.pack_start(self.entry, True, True, 0)
+        line.pack_start(make_button("Add", lambda: self.add_topic(self.entry.get_text()), "main"), False, False, 0)
+        box.pack_start(line, False, False, 0)
+        mine = self.app.cfg["topics"]
+        for name in mine:
+            row = styled(Gtk.Box(spacing=8 * S), "row")
+            row.pack_start(make_label(name), True, True, 0)
+            row.pack_end(make_button("Remove", lambda n=name: self.drop_topic(n)), False, False, 0)
+            rows.pack_start(row, False, False, 0)
+        ideas = [i for i in self.IDEAS if i.lower() not in {m.lower() for m in mine}]
+        if ideas and len(mine) < 10:
+            rows.pack_start(make_label("Ideas", "note"), False, False, 0)
+            grid = Gtk.Grid(column_spacing=8 * S, row_spacing=8 * S)
+            for i, name in enumerate(ideas):
+                grid.attach(make_button("+ " + name, lambda n=name: self.add_topic(n)), i % 4, i // 4, 1, 1)
+            rows.pack_start(grid, False, False, 0)
+
+    def friends_page(self, box, rows):
+        app, got = self.app, self.app.progress
+        top = Gtk.Box(spacing=16 * S)
+        size = 120 * S
+        pet = app.pet or "dog"
+        top.pack_start(Gtk.Image.new_from_pixbuf(to_pixbuf(P.render(pet, size, "happy", 0.3, app.outfit()))), False, False, 0)
+        facts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4 * S, valign=Gtk.Align.CENTER)
+        facts.pack_start(make_label(some(got.hearts, "heart"), "head"), False, False, 0)
+        coming = next(((k, n) for k, n in UNLOCKS.items() if n > got.hearts), None)
+        facts.pack_start(make_label(f"{some(coming[1] - got.hearts, 'more heart')} to unlock the {P.OUTFITS[coming[0]].lower()}"
+                                    if coming else "Every outfit is unlocked!", "note"), False, False, 0)
+        facts.pack_start(make_label(f"{some(got.today(), 'break')} today · {got.streak()}-day streak · "
+                                    f"{some(got.solved, 'puzzle')} solved", "note"), False, False, 0)
+        top.pack_start(facts, True, True, 0)
+        box.pack_start(top, False, False, 0)
+        rows.pack_start(make_label("What should pets wear?", "note"), False, False, 0)
+        grid = Gtk.Grid(column_spacing=8 * S, row_spacing=8 * S, column_homogeneous=True)
+        choices = [("season", "Seasonal"), ("none", "Nothing")] + [(k, P.OUTFITS[k]) for k in UNLOCKS]
+        for i, (k, name) in enumerate(choices):
+            locked = UNLOCKS.get(k, 0) > got.hearts
+            b = make_button(f"{name} · {UNLOCKS[k]} ♥" if locked else name, lambda k=k: self.dress(k),
+                            "tab", "on" if k == app.cfg["outfit"] else None)
+            b.set_sensitive(not locked)
+            grid.attach(b, i % 3, i // 3, 1, 1)
+        rows.pack_start(grid, False, False, 0)
+        rows.pack_start(make_label("Earn hearts with pats, treats, games and breaks.", "note"), False, False, 0)
+
+    def dress(self, outfit):
+        self.app.cfg["outfit"] = outfit
+        self.app.frames.clear()
+        self.app.save()
+        self.open("friends")
+
+    def add_topic(self, name):
+        name, mine = " ".join(name.split()), self.app.cfg["topics"]
+        if name and len(mine) < 10 and name.lower() not in {m.lower() for m in mine}:
+            mine.append(name)
+            self.app.topics_changed()
+        self.open("topics")
+
+    def drop_topic(self, name):
+        self.app.cfg["topics"].remove(name)
+        self.app.topics_changed()
+        self.open("topics")
+
+
+class Bubble(Popup):
+    """The speech bubble. It pops up softly, and its tail points at the pet."""
+
+    def __init__(self, area, on_event):
+        super().__init__()
+        self.area, self.on_event = area, on_event
+        self.at, self.age = None, 99
+        self.kind, self.shown = None, 0      # what's in it, and how many it has shown
+        self.connect("size-allocate", lambda *_: self.place())
+
+    def fill(self, pet, kind, text, x, bottom, buttons=(), picks=(), head=None, note=None,
+             text_class=None, bar=False, more=True, setup=None, save=None):
+        if self.get_child():
+            self.get_child().destroy()
+        self.kind, self.shown = kind, self.shown + 1
+        group = group_class(kind)
+        box = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9 * S), "card", pet)
+
+        top = Gtk.Box(spacing=8 * S)
+        top.pack_start(styled(Gtk.Label(label=C.KINDS[kind]), "chip", group), False, False, 0)
+        top.pack_start(styled(Gtk.Label(label=P.PETS[pet]["name"]), "who"), False, False, 0)
+        top.pack_end(make_button("×", lambda: self.on_event(BYE), "round"), False, False, 0)
+        if save:
+            star = make_button("★" if self.is_saved(save) else "☆", lambda: flip(), "round", "star",
+                               "on" if self.is_saved(save) else None)
+            star.set_tooltip_text("Save for later")
+
+            def flip():
+                on = self.toggle_saved(save)
+                star.get_child().set_text("★" if on else "☆")
+                (star.get_style_context().add_class if on else star.get_style_context().remove_class)("on")
+            top.pack_end(star, False, False, 0)
+        box.pack_start(top, False, False, 0)
+
+        self.head = self.text = self.bar = None
+        if setup:
+            box.pack_start(make_label(setup, "note"), False, False, 0)
+        if head:
+            self.head = make_label(head, "head" if not bar else "count")
+            box.pack_start(self.head, False, False, 0)
+        if text:
+            self.text = make_label(text, text_class)
+            box.pack_start(self.text, False, False, 0)
+        if note:
+            box.pack_start(make_label(note, "note"), False, False, 0)
+        if bar:
+            track = styled(Gtk.Box(), "track")
+            track.set_size_request(230 * S, -1)
+            self.bar = styled(Gtk.Box(), "bar", group)
+            track.pack_start(self.bar, False, False, 0)
+            box.pack_start(track, False, False, 0)
+        for key, words, *look in picks:       # full-width answers
+            b = make_button(words, lambda k=key: self.on_event(k), "pick", *(look or [group]), left=True)
+            b.set_sensitive(key is not None)
+            box.pack_start(b, False, False, 0)
+        if buttons or more:
+            row = Gtk.Box(spacing=8 * S)
+            for key, words in buttons:
+                row.pack_start(make_button(words, lambda k=key: self.on_event(k), "go", group), False, False, 0)
+            if more:
+                row.pack_start(make_button("Something else", lambda: self.on_event(NEXT)), False, False, 0)
+            box.pack_start(row, False, False, 0)
+
+        over = Gtk.Overlay()
+        over.add(box)
+        tail = tail_picture(P.PETS[pet]["line"])
+        tail.set_halign(Gtk.Align.START)
+        tail.set_valign(Gtk.Align.END)
+        # The tail hangs from the card's bottom edge, inside the shadow margin.
+        box.set_margin_bottom(9 * S)
+        tail.set_margin_bottom(9 * S + PAD - round(17.8 * S))
+        over.add_overlay(tail)
+        over.set_overlay_pass_through(tail, True)
+        self.add(over)
+        over.show_all()
+        w = over.get_preferred_size()[1].width
+        self.at, self.age = (x, bottom), 0
+        spot = x - self.left_edge(w) - 13 * S
+        tail.set_margin_start(round(min(max(spot, PAD + 18 * S), w - PAD - 50 * S)))
+        Gtk.Widget.set_opacity(self, 0)
+        self.resize(1, 1)
+        self.show_all()
+        self.place()
+
+    def progress(self, k):
+        self.bar.set_size_request(max(8 * S, round(230 * S * min(1, k))), -1)
+
+    def step(self):
+        """Called every frame, to fade and slide in."""
+        if self.age < 7 and self.get_visible():
+            self.age += 1
+            Gtk.Widget.set_opacity(self, self.age / 7)
+            self.place()
+
+    def left_edge(self, w):
+        ax, _, aw, _ = self.area
+        return min(max(self.at[0] - w / 2, ax), ax + aw - w)
+
+    def place(self):
+        if self.at:
+            w, h = self.get_size()
+            slide = (1 - min(1, self.age / 7)) ** 2 * 12 * S
+            self.move(round(self.left_edge(w)), round(max(self.at[1] - h + slide, self.area[1])))
+
+
+class Badge(Popup):
+    """The little face that waits in the bottom-right corner until it's clicked."""
+    SIZE = 58 * S
+
+    def __init__(self, area, on_click, on_menu, on_close):
+        super().__init__()
+        self.area, self.pet, self.timer, self.hover = area, None, 0, False
+        self.on_click, self.on_menu, self.on_close = on_click, on_menu, on_close
+        self.pic = Gtk.Image()
+        self.add(self.pic)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
+                        | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect("button-press-event", self.pressed)
+        self.connect("enter-notify-event", lambda *_: self.set_hover(True))
+        self.connect("leave-notify-event", lambda *_: self.set_hover(False))
+
+    def set_hover(self, on):
+        self.hover = on
+        self.draw(1.08 if on else 1.0)
+
+    def pressed(self, _w, e):
+        if e.type != Gdk.EventType.BUTTON_PRESS:
+            return True
+        # The click in the drawing's own units, measured from its centre.
+        x, y = (v / self.SIZE * 100 - 50 for v in (e.x, e.y))
+        on_close = self.hover and math.hypot(x - P.CORNER[0] * 1.08, y - P.CORNER[1] * 1.08) < 20
+        if e.button == 3:
+            self.on_menu()
+        elif e.button == 1:
+            (self.on_close if on_close else self.on_click)()
+        return True
+
+    def draw(self, zoom):
+        if self.pet:
+            self.pic.set_from_pixbuf(to_pixbuf(P.badge(self.pet, self.SIZE, zoom, close=self.hover)))
+
+    def appear(self, pet):
+        self.pet, self.hover = pet, False
+        ax, ay, aw, ah = self.area
+        self.draw(0.1)
+        self.resize(self.SIZE, self.SIZE)
+        self.move(ax + aw - self.SIZE - 6 * S, ay + ah - self.SIZE - 6 * S)
+        self.show_all()
+        self.get_window().set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "pointer"))
+        began = time.monotonic()
+
+        def pop():                            # one soft bounce, then it's a still picture
+            t = min(1, (time.monotonic() - began) / 0.45)
+            self.draw(1 - (1 - t) ** 2 * math.cos(t * 5) * 0.9)
+            if t >= 1:
+                self.timer = 0
+            return t < 1
+        self.stop()
+        self.timer = GLib.timeout_add(1000 // FPS, pop)
+
+    def stop(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+
+    def vanish(self):
+        self.stop()
+        self.pet = None
+        self.hide()
+
+
+class Buddy(Gtk.Application):
+    def __init__(self, opts):
+        super().__init__(application_id="local.desktopbuddy.app")
+        self.opts = opts
+        self.cfg = {"minutes": 20, "off": [], "topics": [], "sound": False, "outfit": "season"}
+        try:
+            with open(SETTINGS) as f:
+                saved = json.load(f)
+            self.cfg["minutes"] = max(1, int(saved.get("minutes", 20)))
+            self.cfg["off"] = [k for k in saved.get("off", []) if k in C.KINDS]
+            self.cfg["topics"] = [str(t)[:40] for t in saved.get("topics", [])][:10]
+            self.cfg["sound"] = saved.get("sound") is True
+            if saved.get("outfit") in {"none", *UNLOCKS}:
+                self.cfg["outfit"] = saved["outfit"]
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        self.progress, self.flash = Progress(PROGRESS), None
+        self.saved = []
+        try:
+            with open(SAVED) as f:
+                self.saved = [i for i in json.load(f) if i["kind"] and i["title"] and i["when"]]
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        self.feeds, self.bag = C.Feeds(FOUND), C.Bag(HISTORY)
+        self.feeds.wanted = self.cfg["topics"]
+        self.pet, self.script, self.timer = None, None, 0
+        self.event, self.panel = None, None
+        self.frame, self.frames = 0, {}
+
+    # ---- start, schedule, settings ----------------------------------------
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.hold()
+        css = Gtk.CssProvider()
+        css.load_from_data(make_css().encode())
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 800)
+        d = Gdk.Display.get_default()
+        r = (d.get_primary_monitor() or d.get_monitor(0)).get_workarea()
+        self.area = (r.x, r.y, r.width, r.height)
+        self.floor = r.y + r.height
+        self.screens, self.checking = self.screen_layout(), 0
+        for change in ("monitors-changed", "size-changed"):
+            Gdk.Screen.get_default().connect(change, lambda *_: self.on_screens_changed())
+        self.body = Sprite(self.area)
+        self.extra = Sprite(self.area)       # the ball, or a heart
+        self.hoop = Sprite(self.area)
+        self.bubble = Bubble(self.area, self.send)
+        self.bubble.is_saved, self.bubble.toggle_saved = self.is_saved, self.toggle_saved
+        self.library = Library(self)
+        for name, run in (("play", lambda: self.show_library("play")), ("friends", lambda: self.show_library("friends")),
+                          ("saved", lambda: self.show_library("saved")), ("topics", lambda: self.show_library("topics")),
+                          ("settings", lambda: self.panel or self.show_panel()), ("quit", self.quit)):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", lambda _a, _p, run=run: run())
+            self.add_action(action)
+        action = Gio.SimpleAction.new("start", GLib.VariantType.new("s"))
+        action.connect("activate", lambda _a, kind: self.play(kind.get_string()) if kind.get_string() in C.KINDS else None)
+        self.add_action(action)
+        for w in (self.body, self.extra, self.bubble):
+            w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.body.connect("button-press-event", self.on_click)
+        self.extra.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
+        self.extra.connect("button-press-event", self.on_ball_grab)
+        self.extra.connect("motion-notify-event", self.on_ball_drag)
+        self.extra.connect("button-release-event", self.on_ball_drop)
+        self.bubble.connect("button-press-event", self.on_bubble_click)
+        self.badge = Badge(self.area, self.start_visit, self.show_panel, self.dismiss)
+        self.alerts = None                   # GNOME's Do Not Disturb switch
+        source = Gio.SettingsSchemaSource.get_default()
+        if source and source.lookup("org.gnome.desktop.notifications", True):
+            self.alerts = Gio.Settings.new("org.gnome.desktop.notifications")
+            self.alerts.connect("changed::show-banners", lambda *_: self.on_quiet_change())
+            self.alerts.get_boolean("show-banners")      # needed before changes are reported
+        self.feeds.refresh()
+        GLib.timeout_add_seconds(600, lambda: self.feeds.refresh() or True)
+
+    @staticmethod
+    def screen_layout():
+        d = Gdk.Display.get_default()
+        out = []
+        for i in range(d.get_n_monitors()):
+            m = d.get_monitor(i)
+            g = m.get_geometry()
+            out.append((m.is_primary(), g.x, g.y, g.width, g.height))
+        return out
+
+    def on_screens_changed(self):
+        """A monitor was plugged in or out: once things settle, restart to fit the new layout."""
+        if self.checking:
+            GLib.source_remove(self.checking)
+
+        def settle():
+            now = self.screen_layout()
+            if self.script and now:
+                return True                  # a pet is out, so look again when it's gone
+            self.checking = 0
+            if now and now != self.screens:
+                self.restart()
+            return False
+        self.checking = GLib.timeout_add_seconds(3, settle)
+
+    def restart(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("BUDDY_SCALE", "GDK_SCALE")}
+        if not self.badge.pet and self.due_at:
+            env["BUDDY_WAIT"] = str(max(1, round(self.due_at - time.monotonic())))
+        sys.stdout.flush()
+        os.execve(sys.executable, [sys.executable, os.path.join(HERE, "buddy.py")], env)
+
+    due_at = None
+
+    def do_activate(self):
+        """Runs on launch, and again whenever the app is started a second time."""
+        first, self.started = not self.started, True
+        wait = os.environ.pop("BUDDY_WAIT", "") if first else ""
+        if wait.isdigit():
+            self.schedule(int(wait) / 60)    # restarted for new screens: keep the old visit time
+        elif first and not self.opts.kind and not self.opts.pet:
+            self.remind()                    # wait in the corner until clicked
+        elif self.script is None:
+            live = self.opts.kind if self.opts.kind in ("ai", "news", "today", "topics") else None
+            if live and not getattr(self.feeds, live):
+                # Asked for something that's downloading right now: wait for it, up to 20 seconds.
+                give_up = time.monotonic() + 20
+
+                def ready():
+                    if getattr(self.feeds, live) or time.monotonic() > give_up:
+                        self.start_visit()
+                        return False
+                    return True
+                GLib.timeout_add(300, ready)
+                return
+            # On the very first run, give the downloads a moment.
+            GLib.timeout_add(50 if self.feeds.pool else 2500, self.start_visit)
+
+    def quiet(self):
+        return bool(self.alerts) and not self.alerts.get_boolean("show-banners")
+
+    def on_quiet_change(self):
+        if self.quiet() and self.badge.pet:
+            self.badge.vanish()
+            self.schedule(1)
+
+    def remind(self):
+        """It's time: show a pet's face in the corner. It only comes over when clicked."""
+        if self.script is None and not self.badge.pet:
+            if self.quiet():
+                self.schedule(1)             # look again in a minute
+            else:
+                self.new_pet()
+                self.badge.appear(self.pet)
+        return False
+
+    def dismiss(self):
+        """The corner face was closed: try again at the next visit time."""
+        self.badge.vanish()
+        self.schedule(self.cfg["minutes"])
+
+    def start_visit(self):
+        if self.script is None:
+            if self.timer:
+                GLib.source_remove(self.timer)
+                self.timer = 0
+            called = self.badge.pet
+            self.badge.vanish()
+            self.event = None
+            self.script = self.visit(called)
+            GLib.timeout_add(1000 // FPS, self.tick)
+        return False
+
+    def play(self, kind):
+        """Start an activity right now, whatever is going on."""
+        if self.panel:
+            self.show_panel()                # that closes it
+        self.pausing = False
+        self.opts.kind = kind
+        if self.script is None:
+            self.start_visit()
+        else:
+            self.jump = True                 # the next frame switches over
+
+    jump = False
+
+    def tick(self):
+        if self.jump:
+            self.jump = False
+            self.script.close()              # lets a game tidy up after itself
+            self.bubble.hide()
+            self.extra.clear()
+            self.hoop.clear()
+            self.event = self.flash = None
+            self.script = self.visit(self.pet, stay=True)
+        try:
+            next(self.script)
+            self.bubble.step()
+            return True
+        except StopIteration:
+            pass
+        except Exception:
+            import traceback
+            traceback.print_exc()
+        self.body.clear()
+        self.extra.clear()
+        self.hoop.clear()
+        self.bubble.hide()
+        self.frames.clear()                  # give the memory back between visits
+        self.script = None
+        self.schedule(self.cfg["minutes"])
+        return False                         # nothing runs until the next visit
+
+    def schedule(self, minutes):
+        if self.timer:
+            GLib.source_remove(self.timer)
+
+        def due():
+            self.timer = 0
+            return self.remind()
+        self.due_at = time.monotonic() + minutes * 60
+        self.timer = GLib.timeout_add_seconds(max(1, int(minutes * 60)), due)
+
+    def save(self):
+        self.write(SETTINGS, self.cfg)
+
+    @staticmethod
+    def write(path, data):
+        try:
+            with open(path + ".tmp", "w") as f:
+                json.dump(data, f, indent=2)
+            os.replace(path + ".tmp", path)
+        except OSError as e:
+            print("couldn't save:", e)
+
+    def outfit(self):
+        """What pets are wearing now, or None."""
+        pick = self.cfg["outfit"]
+        if pick == "season":
+            return P.season(date.today().month, date.today().day)
+        return pick if UNLOCKS.get(pick, math.inf) <= self.progress.hearts else None
+
+    def earn(self, hearts=0, solved=0, breaks=0):
+        """Add to the friendship totals, and mention it in the next bubble."""
+        new = self.progress.add(hearts, solved, breaks)
+        if new:
+            self.flash = f"New outfit unlocked: {new.lower()}! Find it under Friends in settings."
+        elif breaks:
+            days = self.progress.streak()
+            self.flash = f"{some(self.progress.today(), 'break')} today" + (f" · {days}-day streak" if days > 1 else "")
+        elif solved:
+            self.flash = f"{some(self.progress.solved, 'puzzle')} solved so far"
+
+    def sound(self):
+        if self.cfg["sound"]:
+            os.makedirs(SOUNDS, exist_ok=True)
+            sounds.play(self.pet, SOUNDS)
+
+    def is_saved(self, item):
+        return any(i["title"] == item["title"] for i in self.saved)
+
+    def toggle_saved(self, item):
+        """Save an item, or forget it if it was saved. Returns whether it's saved now."""
+        if self.is_saved(item):
+            self.saved = [i for i in self.saved if i["title"] != item["title"]]
+        else:
+            self.saved.append({"when": time.strftime("%-d %b"), **item})
+        self.write(SAVED, self.saved)
+        return self.is_saved(item)
+
+    def topics_changed(self):
+        self.save()
+        self.feeds.refresh_topics()
+
+    def show_library(self, page):
+        if self.panel:
+            self.show_panel()                # that closes it
+        self.library.open(page)
+
+    def send(self, event):
+        self.event = event
+
+    def on_click(self, _w, e):
+        if e.button == 3:
+            self.show_panel()
+        elif e.button == 1 and e.type == Gdk.EventType.BUTTON_PRESS:
+            self.send("pet")
+        return True
+
+    # The ball: x is its middle, y its bottom edge, and speeds are in pixels a second.
+    ball = None
+    rim = None               # where the hoop is, while playing basketball
+
+    def on_ball_grab(self, _w, e):
+        if self.ball and not self.ball.get("locked") and e.button == 1 and e.type == Gdk.EventType.BUTTON_PRESS:
+            b = self.ball
+            b.update(held=True, moved=0, offset=(b["x"] - e.x_root, b["y"] - e.y_root),
+                     trail=[(time.monotonic(), b["x"], b["y"])])
+            self.send("grab")
+        return True
+
+    def on_ball_drag(self, _w, e):
+        b = self.ball
+        if b and b["held"]:
+            ax, ay, aw, _ = self.area
+            x = min(max(e.x_root + b["offset"][0], ax + BALL / 2), ax + aw - BALL / 2)
+            low, high = b.get("reach", (ax, ax + aw))      # in basketball, stay behind the line
+            x = min(max(x, low + BALL / 2), high - BALL / 2)
+            y = min(max(e.y_root + b["offset"][1], ay + BALL), self.floor)
+            b["moved"] += abs(x - b["x"]) + abs(y - b["y"])
+            b.update(x=x, y=y)
+            now = time.monotonic()
+            b["trail"] = [p for p in b["trail"] if now - p[0] < 0.12] + [(now, x, y)]
+        return True
+
+    def on_ball_drop(self, _w, e):
+        b = self.ball
+        if b and b["held"] and e.button == 1:
+            now = time.monotonic()
+            recent = [p for p in b["trail"] if now - p[0] < 0.12]
+            b["held"], b["vx"], b["vy"] = False, 0, 0
+            if b["moved"] < 6 * S:            # just a click, so give it a little kick
+                b.update(vx=random.choice((-1, 1)) * random.uniform(150, 380) * S, vy=-random.uniform(700, 950) * S)
+            elif len(recent) > 1:
+                (t0, x0, y0), top = recent[0], 1900 * S
+                t = max(now - t0, 0.03)
+                b["vx"] = max(-top, min(top, (b["x"] - x0) / t))
+                b["vy"] = max(-top, min(top, (b["y"] - y0) / t))
+        return True
+
+    def on_bubble_click(self, _w, e):
+        if e.button == 3:
+            self.show_panel()
+        elif e.button == 1:
+            self.send("bubble")
+        return True
+
+    def show_panel(self):
+        if self.panel:
+            self.panel.destroy()
+            self.panel = None
+            return
+        w = self.panel = Popup()
+        box = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12 * S), "card")
+
+        top = Gtk.Box(spacing=4 * S)
+        top.pack_start(make_label("Desktop Buddy", "head"), False, False, 0)
+        top.pack_end(make_button("×", self.show_panel, "round"), False, False, 0)
+        for pet in reversed(P.PETS):
+            face = Gtk.Image.new_from_pixbuf(to_pixbuf(P.face(pet, 27 * S)))
+            top.pack_end(face, False, False, 0)
+        box.pack_start(top, False, False, 0)
+
+        row, times = Gtk.Box(spacing=6 * S), {}
+
+        def set_minutes(m):
+            self.cfg["minutes"] = m
+            self.save()
+            if self.script is None and not self.badge.pet:
+                self.schedule(m)
+            show_minutes()
+
+        def show_minutes():
+            for m, b in times.items():
+                ctx = b.get_style_context()
+                (ctx.add_class if m == self.cfg["minutes"] else ctx.remove_class)("on")
+        row.pack_start(make_label("Visit me every"), False, False, 0)
+        for m in (10, 20, 30, 60):
+            times[m] = make_button(f"{m} min", lambda m=m: set_minutes(m), "time")
+            row.pack_start(times[m], False, False, 0)
+        show_minutes()
+        box.pack_start(row, False, False, 0)
+
+        def toggle(kind, pic, colour):
+            off = self.cfg["off"]
+            if kind in off:
+                off.remove(kind)
+            elif len(off) < len(C.KINDS) - 1:      # always leave one on
+                off.append(kind)
+            pic.set_from_pixbuf(switch_picture(kind not in off, colour).get_pixbuf())
+            self.save()
+
+        grid = Gtk.Grid(column_spacing=22 * S, row_spacing=12 * S, column_homogeneous=True)
+        for i, (name, (colour, kinds)) in enumerate(C.GROUPS.items()):
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2 * S)
+            chip = styled(Gtk.Label(label=name), "chip", f"g{i}")
+            chip.set_halign(Gtk.Align.START)
+            chip.set_margin_bottom(4 * S)
+            col.pack_start(chip, False, False, 0)
+            for kind in kinds:
+                line = Gtk.Box(spacing=16 * S)
+                pic = switch_picture(kind not in self.cfg["off"], colour)
+                line.pack_start(Gtk.Label(label=C.KINDS[kind]), False, False, 0)
+                line.pack_end(pic, False, False, 0)
+                b = styled(Gtk.Button(), "switch")
+                b.set_can_focus(False)
+                b.add(line)
+                b.connect("clicked", lambda _b, a=(kind, pic, colour): toggle(*a))
+                col.pack_start(b, False, False, 0)
+            grid.attach(col, i % 2, i // 2, 1, 1)
+        box.pack_start(grid, False, False, 0)
+
+        def pause():
+            self.show_panel()
+            if self.script is None:
+                self.badge.vanish()
+                self.schedule(60)
+            else:
+                self.pausing = True
+                self.send(BYE)
+        row = Gtk.Box(spacing=8 * S)
+        row.pack_start(styled(make_button("▶ Play now", lambda: self.show_library("play")), "time", "on"), False, False, 0)
+        row.pack_start(make_button(f"★ Saved ({len(self.saved)})", lambda: self.show_library("saved")), False, False, 0)
+        row.pack_start(make_button("My topics", lambda: self.show_library("topics")), False, False, 0)
+        row.pack_start(make_button("♥ Friends", lambda: self.show_library("friends")), False, False, 0)
+
+        def flip_sound():
+            self.cfg["sound"] = not self.cfg["sound"]
+            self.save()
+            speaker.get_child().set_text(sound_words())
+            if self.pet:
+                self.sound()
+
+        def sound_words():
+            return "Sounds: on" if self.cfg["sound"] else "Sounds: off"
+        speaker = make_button(sound_words(), flip_sound)
+        row.pack_end(speaker, False, False, 0)
+        box.pack_start(row, False, False, 0)
+        row = Gtk.Box(spacing=8 * S)
+        row.pack_start(make_button("Pause for 1 hour", pause), False, False, 0)
+        row.pack_end(make_button("Quit", self.quit), False, False, 0)
+        box.pack_start(row, False, False, 0)
+        w.add(box)
+        w.show_all()
+        size = w.get_preferred_size()[1]
+        ax, ay, aw, ah = self.area
+        w.move(ax + (aw - size.width) // 2, ay + (ah - size.height) // 2)
+
+    pausing = False
+    last_kind = None
+    started = False
+
+    # ---- drawing -----------------------------------------------------------
+    def picture(self, pose, flip=False, scale=1.0):
+        """The pet's current frame. Each movement is a loop, drawn once and then replayed."""
+        loop, fps = P.LOOP[pose], {"walk": 30, "happy": 15}.get(pose, 10)
+        count = round(loop * fps)
+        n = int(time.monotonic() / loop % 1 * count)
+        if scale != 1.0 or pose == "blink":        # rare, so not worth keeping
+            return to_pixbuf(P.render(self.pet, round(SIZE * scale), pose, n * loop / count, self.outfit()))
+        k = (self.pet, pose, flip, n)
+        if k not in self.frames:
+            pic = to_pixbuf(P.render(self.pet, round(SIZE), pose, n * loop / count, self.outfit()))
+            self.frames[k] = pic.flip(True) if flip else pic
+        return self.frames[k]
+
+    def draw(self, pose="sit", flip=False, scale=1.0, up=0):
+        pic = self.picture(pose, flip, scale)
+        self.body.paint(pic, self.x - pic.get_width() / 2, self.floor - pic.get_height() + FOOT * scale - up)
+
+    def draw_ball(self, x, y, spin=0.0):
+        n = int(spin / math.tau * 24) % 24
+        k = ("basketball" if self.rim else "ball", n)
+        if k not in self.frames:
+            self.frames[k] = to_pixbuf((P.basketball if self.rim else P.ball)(BALL, n * math.tau / 24))
+        self.extra.paint(self.frames[k], x - BALL / 2, y - BALL)
+
+    def idle(self, happy=False):
+        """One frame of sitting still, breathing and blinking."""
+        self.frame += 1
+        if self.frame % (2 if happy else 3) == 0 or not self.body.get_visible():
+            t = time.monotonic() % 3.7
+            self.draw("happy" if happy else "blink" if t < 0.15 else "sit")
+
+    def say(self, kind, text, scale=1.0, **kw):
+        self.event = None
+        if self.flash and not kw.get("bar"):
+            kw["note"], self.flash = self.flash, None
+        self.bubble.fill(self.pet, kind, text, self.x, self.floor - SIZE * scale + 8 * S, **kw)
+
+    # ---- movement (each of these is a script that yields once per frame) ---
+    def walk(self, to, speed=150):
+        step = speed * S / FPS
+        while abs(self.x - to) > step:
+            self.x += math.copysign(step, to - self.x)
+            self.draw("walk", flip=to < self.x)
+            yield
+        self.x = to
+
+    def hop(self, times=2):
+        for i in range(times * 10):
+            self.draw("happy", up=abs(math.sin(i / 10 * math.pi)) * 26 * S)
+            yield
+        self.idle(True)
+
+    def hearts(self, seconds=1.2):
+        start = time.monotonic()
+        while (t := time.monotonic() - start) < seconds:
+            self.idle(True)
+            size = round((18 + 12 * min(1, t * 4)) * S)
+            if ("heart", size) not in self.frames:
+                self.frames["heart", size] = to_pixbuf(P.heart(size))
+            self.extra.paint(self.frames["heart", size], self.x + math.sin(t * 6) * 6 * S - size / 2,
+                             self.floor - SIZE - (10 + t * 26) * S)
+            yield
+        self.extra.clear()
+
+    def ask(self, kind, text, buttons=(), seconds=75, happy=False, **kw):
+        """Show a bubble and return what the person did, or 'timeout'."""
+        if self.pausing:
+            return BYE
+        self.say(kind, text, buttons=buttons, **kw)
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if self.event:
+                ev, self.event = self.event, None
+                return ev
+            self.idle(happy)
+            yield
+        return "timeout"
+
+    def read(self, kind, text, buttons=(), **kw):
+        """Like ask, but keeps waiting if a plain click on the bubble means nothing."""
+        while True:
+            ev = yield from self.ask(kind, text, buttons, **kw)
+            if ev != "bubble":
+                return NEXT if ev == "pet" else ev
+
+    # ---- a visit -----------------------------------------------------------
+    def new_pet(self):
+        self.frames.clear()
+        if self.opts.pet and self.pet is None:
+            self.pet = self.opts.pet
+        else:
+            self.pet = self.bag.pick("pet", [p for p in P.PETS if p != self.pet])
+
+    def new_kind(self):
+        if self.opts.kind:
+            kind, self.opts.kind = self.opts.kind, None
+            return kind
+        on = [k for k in C.KINDS if k not in self.cfg["off"]]
+        # AI news and the person's own topics come up more often than the rest.
+        loved = [k for k in ("ai", "topics") if k in on and getattr(self.feeds, k) and k != self.last_kind]
+        if loved and random.random() < 0.2 + 0.1 * len(loved):
+            self.last_kind = random.choice(loved)
+            return self.last_kind
+        ready = [k for k in on if not (k == "news" and not self.feeds.news)
+                 and not (k in ("ai", "topics") and not getattr(self.feeds, k))
+                 and not (k == "today" and not self.feeds.today)
+                 and not (k == "dyk" and not self.feeds.more("dyk"))]
+        self.last_kind = self.bag.pick("kind", ready or ["animal"])
+        return self.last_kind
+
+    def edge(self):
+        ax, _, aw, _ = self.area
+        return random.choice((ax - SIZE / 2, ax + aw + SIZE / 2))
+
+    def visit(self, called=None, stay=False):
+        ax, _, aw, _ = self.area
+        if called:
+            self.pet = called                # the one whose face was clicked
+        else:
+            self.new_pet()
+        corner = ax + aw + SIZE / 2          # come and go by the corner where the face waits
+        if not stay:
+            self.x = corner
+        if not stay or not ax + aw * 0.15 < self.x < ax + aw * 0.85:
+            yield from self.walk(ax + aw * random.uniform(0.3, 0.7), 300 if stay else 150)
+        self.sound()
+        while True:
+            kind = self.new_kind()
+            result = yield from getattr(self, "do_" + kind)(kind)
+            self.bubble.hide()
+            self.extra.clear()
+            if result != NEXT:
+                break
+            # A different pet takes over: this one jumps, and the new one lands.
+            for i in range(12):
+                if i == 6:
+                    self.new_pet()
+                    self.sound()
+                self.draw("happy", up=math.sin(i / 11 * math.pi) * 40 * S)
+                yield
+        self.hoop.clear()
+        yield from self.walk(corner, 190)
+        if self.pausing:
+            self.pausing = False
+            GLib.idle_add(lambda: self.schedule(60) and False)
+
+    # ---- things to read ----------------------------------------------------
+    def link(self, kind, item, head=None):
+        text, url, *by = item
+        site = urlparse(url).netloc.removeprefix("www.") if url else None
+        if kind == "today":
+            head, text = text.split(": ", 1)
+        save = dict(kind=kind, title=f"{head}: {text}" if head else text, url=url)
+        while True:
+            ev = yield from self.ask(kind, text, [("open", "Read it")] if url else [], head=head, note=by[0] if by else site, save=save)
+            if ev in ("open", "bubble") and url:
+                open_link(url)
+                return BYE
+            if ev != "bubble":
+                return NEXT if ev == "pet" else ev
+
+    def fact(self, kind, text):
+        return (yield from self.read(kind, text, save=dict(kind=kind, title=text)))
+
+    def do_topics(self, kind):
+        if self.feeds.topics:
+            return (yield from self.link(kind, self.bag.pick(kind, self.feeds.topics)))
+        text = ("I couldn't find news on your topics just now." if self.cfg["topics"]
+                else "Tell me what you're into, and I'll bring you news about it.")
+        ev = yield from self.read(kind, text, [("topics", "Choose topics")])
+        if ev == "topics":
+            self.show_library("topics")
+            return BYE
+        return ev
+
+    def do_news(self, kind):
+        if not self.feeds.news:
+            return (yield from self.read(kind, "I couldn't fetch the news. Maybe we're offline?"))
+        return (yield from self.link(kind, self.bag.pick(kind, self.feeds.news)))
+
+    def do_ai(self, kind):
+        if not self.feeds.ai:
+            return (yield from self.read(kind, "I couldn't fetch the AI news. Maybe we're offline?"))
+        return (yield from self.link(kind, self.bag.pick(kind, self.feeds.ai)))
+
+    def do_today(self, kind):
+        if not self.feeds.today:
+            return (yield from self.read(kind, "I couldn't look up today's history. Maybe we're offline?"))
+        return (yield from self.link(kind, self.bag.pick(kind, self.feeds.today)))
+
+    def do_animal(self, kind):
+        online = self.feeds.more("meet " + self.pet) + self.feeds.more(self.pet)
+        item = self.bag.pick(self.pet, online, C.ANIMAL[self.pet])
+        if isinstance(item, str):
+            return (yield from self.fact(kind, item))
+        name, text, url = item
+        return (yield from self.link(kind, (text, url), head=name))
+
+    def do_dyk(self, kind):
+        facts = self.feeds.more("dyk")
+        if not facts:
+            return (yield from self.read(kind, "I couldn't look that up. Maybe we're offline?"))
+        return (yield from self.fact(kind, self.bag.pick(kind, facts)))
+
+    def do_science(self, kind):
+        item = self.bag.pick(kind, self.feeds.more("science"), C.SCIENCE)
+        if isinstance(item, str):
+            return (yield from self.fact(kind, item))
+        return (yield from self.link(kind, item))
+
+    def do_word(self, kind):
+        word, meaning = self.bag.pick(kind, self.feeds.more("words"), C.WORDS)
+        return (yield from self.read(kind, meaning, head=word, save=dict(kind=kind, title=word, text=meaning)))
+
+    # ---- questions ---------------------------------------------------------
+    def reveal(self, kind, question, answer, button, look=None, puzzle=True):
+        ev = yield from self.read(kind, question, [("show", button)], text_class=look)
+        if ev != "show":
+            return ev
+        self.bubble.hide()
+        yield from self.hop(1)
+        setup = None if look else question
+        ev = yield from self.read(kind, None, [("solved", "I got it!")] if puzzle else [], head=answer, setup=setup, happy=True)
+        if ev != "solved":
+            return ev
+        self.earn(solved=1, hearts=1)
+        self.bubble.hide()
+        yield from self.hop(2)
+        return (yield from self.read(kind, "You're good at this.", head="Clever!", happy=True))
+
+    def do_riddle(self, kind):
+        q, a = self.bag.pick(kind, self.feeds.more("riddles"), C.RIDDLES)
+        return (yield from self.reveal(kind, q, a, "Show answer"))
+
+    def do_joke(self, kind):
+        q, a = self.bag.pick(kind, self.feeds.more("joke"), C.JOKES)
+        return (yield from self.reveal(kind, q, a, "Go on...", puzzle=False))
+
+    def do_emoji(self, kind):
+        q, a = self.bag.pick(kind, C.EMOJI)
+        return (yield from self.reveal(kind, q, a, "Show answer", look="emoji"))
+
+    def do_trivia(self, kind):
+        q, options, right = self.bag.pick(kind, self.feeds.more("trivia"), C.TRIVIA)
+        ev = yield from self.read(kind, q, picks=[(f"opt{i}", o) for i, o in enumerate(options)])
+        if ev in (NEXT, BYE, "timeout"):
+            return ev
+        self.bubble.hide()
+        won = ev == f"opt{right}"
+        if won:
+            self.earn(solved=1, hearts=1)
+            yield from self.hop(2)
+        marked = [(None, f"✓  {o}" if i == right else o,
+                   "right" if i == right else "wrong" if ev == f"opt{i}" else "plain")
+                  for i, o in enumerate(options)]
+        return (yield from self.read(kind, q, head="Yes, you got it!" if won else "So close!",
+                                     picks=marked, happy=won))
+
+    def do_rather(self, kind):
+        a, b, *votes = self.bag.pick(kind, self.feeds.more("votes"), C.RATHER)
+        ev = yield from self.read(kind, "Would you rather...", picks=[("a", a), ("b", b)])
+        if ev not in ("a", "b"):
+            return ev
+        self.bubble.hide()
+        yield from self.hop(1)
+        line = random.choice(("Bold choice. I respect it.", "Same! We'd get along.",
+                              "Interesting... I'd pick the other one.", "I knew you'd say that."))
+        if votes:
+            share = votes[0] if ev == "a" else 100 - votes[0]
+            line = f"{share}% agree with you" + (". Popular choice!" if share >= 65 else ". Rare taste!" if share <= 35 else "!")
+        return (yield from self.read(kind, "You picked: " + (a if ev == "a" else b), head=line, happy=True))
+
+    # ---- rest --------------------------------------------------------------
+    def do_breathe(self, kind):
+        ev = yield from self.read(kind, "Want to breathe with me for 30 seconds?", [("go", "Let's go")])
+        if ev != "go":
+            return ev
+        big, total, began = 1.35, 32, time.monotonic()
+        self.say(kind, "Slow and easy.", scale=big, head="Breathe in", bar=True, more=False)
+        while (t := time.monotonic() - began) < total:
+            if self.event == BYE:
+                return BYE
+            size = 1 + (big - 1) * (1 - math.cos(t / 4 * math.pi)) / 2     # 4 seconds each way
+            words = "Breathe in" if t % 8 < 4 else "Breathe out"
+            if self.bubble.head.get_text() != words:
+                self.bubble.head.set_text(words)
+            self.bubble.progress(t / total)
+            self.draw("blink", scale=size)
+            yield
+        self.bubble.hide()
+        self.earn(breaks=1, hearts=1)
+        return (yield from self.read(kind, "That was nice.", head="Lovely.", happy=True))
+
+    def countdown(self, kind, text, seconds):
+        self.say(kind, text, head=str(seconds), bar=True, more=False)
+        began = time.monotonic()
+        while (t := time.monotonic() - began) < seconds:
+            if self.event == BYE:
+                return BYE
+            left = str(math.ceil(seconds - t))
+            if self.bubble.head.get_text() != left:
+                self.bubble.head.set_text(left)
+            self.bubble.progress(t / seconds)
+            self.idle()
+            yield
+        return "done"
+
+    def do_eyes(self, kind):
+        ev = yield from self.read(kind, "Eye break? Find something far away to look at. I'll count.", [("go", "Start")])
+        if ev != "go":
+            return ev
+        if (yield from self.countdown(kind, "Look far away, and blink a little.", 20)) == BYE:
+            return BYE
+        self.bubble.hide()
+        self.earn(breaks=1, hearts=1)
+        yield from self.hop(2)          # movement you'll notice from the corner of your eye
+        return (yield from self.read(kind, "Your eyes say thanks.", head="Welcome back!", happy=True))
+
+    def do_stretch(self, kind):
+        ev = yield from self.read(kind, self.bag.pick(kind, C.STRETCH), [("did", "Did it!")])
+        return (yield from self.praise(kind, ev))
+
+    def do_water(self, kind):
+        ev = yield from self.read(kind, self.bag.pick(kind, C.WATER), [("did", "Had a sip")])
+        return (yield from self.praise(kind, ev))
+
+    def praise(self, kind, ev):
+        if ev != "did":
+            return ev
+        self.earn(breaks=1, hearts=1)
+        self.bubble.hide()
+        yield from self.hop(2)
+        return (yield from self.read(kind, "Back to it whenever you like.", head="Proud of you!", happy=True, seconds=20))
+
+    # ---- play --------------------------------------------------------------
+    def do_catch(self, kind):
+        """Fling the ball with the mouse. The pet chases it, and you can steal it back."""
+        ax, _, aw, _ = self.area
+        home, catches, in_air = self.x, 0, 0
+        text = "Let's play! Drag the ball and fling it, and I'll catch it."
+        try:
+            while True:
+                side = 1 if home < ax + aw / 2 else -1
+                self.ball = b = dict(x=home + side * SIZE * 0.62, y=self.floor, vx=0, vy=0, held=False,
+                                     moved=0, trail=[], offset=(0, 0))
+                self.draw_ball(b["x"], b["y"])
+                self.extra.get_window().set_cursor(Gdk.Cursor.new_from_name(self.extra.get_display(), "grab"))
+                while True:
+                    score = "1 catch" if catches == 1 else f"{catches} catches"
+                    score += f" · {in_air} in the air" if in_air else ""
+                    ev = yield from self.ask(kind, text, [("throw", "Throw it for me")], happy=catches > 0,
+                                             note=score if catches else None)
+                    if ev not in ("pet", "bubble"):
+                        break
+                    self.bubble.hide()
+                    yield from self.hop(1)
+                if ev not in ("grab", "throw"):
+                    return ev
+                self.bubble.hide()
+                if ev == "throw":
+                    b.update(vx=side * random.uniform(500, 1100) * S, vy=-random.uniform(700, 1100) * S)
+                high = yield from self.chase(b)
+                catches += 1
+                in_air += high
+                self.earn(hearts=2 if high else 1)
+                self.sound()
+                side = 1 if home > self.x else -1
+                for _ in self.walk(home, 300):         # carry it back
+                    self.draw_ball(self.x + side * SIZE * 0.24, self.floor - SIZE * 0.2)
+                    yield
+                text = random.choice(("Caught it in the air! Did you see that?", "What a jump! Again!") if high else
+                                     ("Got it! Again?", "Again, again!", "Too easy. Throw it harder!",
+                                      "Try to steal it from me next time!"))
+        finally:
+            self.ball = None
+            self.extra.clear()
+
+    def fly(self, b):
+        """Move the ball by one frame. Returns "score" if it drops through the hoop, "floor" if it lands."""
+        ax, ay, aw, _ = self.area
+        left, right, r = ax + BALL / 2, ax + aw - BALL / 2, BALL / 2
+        dt, event = 1 / FPS, None
+        steps = 4                                      # small steps, so fast balls can't skip the rim
+        for _ in range(steps):
+            d = dt / steps
+            was = b["y"] - r
+            b["x"] += b["vx"] * d
+            b["y"] += b["vy"] * d + GRAVITY * d * d / 2
+            b["vy"] += GRAVITY * d
+            if self.rim:
+                h, mid = self.rim, b["y"] - r
+                if was < h["y"] <= mid and h["low"] + r * 0.45 < b["x"] < h["high"] - r * 0.2:
+                    event = "score"
+                    b["vx"] *= 0.25
+                    b["vy"] *= 0.45
+                gap = (b["x"] + r * h["side"] - h["board"]) * h["side"]
+                if gap > 0 and h["top"] < mid < h["bottom"] and b["vx"] * h["side"] > 0:
+                    b["x"] -= gap * h["side"]          # off the backboard
+                    b["vx"] *= -0.5
+                dx, dy = b["x"] - h["tip"], mid - h["y"]
+                away = math.hypot(dx, dy)
+                into = (b["vx"] * dx + b["vy"] * dy) / away if away else 0
+                if 0 < away < r and into < 0 and event != "score":     # off the front of the rim
+                    b["vx"] -= 1.55 * into * dx / away
+                    b["vy"] -= 1.55 * into * dy / away
+            if not left <= b["x"] <= right:
+                b["x"] = min(max(b["x"], left), right)
+                b["vx"] *= -0.75
+            if b["y"] < ay + BALL:
+                b["y"], b["vy"] = ay + BALL, abs(b["vy"]) * 0.5
+            if b["y"] >= self.floor and b["vy"] >= 0:
+                b["y"] = self.floor
+                hard = b["vy"] > 160 * S
+                b["vy"] = -b["vy"] * 0.66 if hard else 0
+                b["vx"] *= 0.86 if hard else 0.99
+                event = event or "floor"
+        return event
+
+    # ---- basketball ----------------------------------------------------------
+    def aim(self, b, lift=130):
+        """The speed that would send the ball from where it is right through the hoop."""
+        h = self.rim
+        mid = b["y"] - BALL / 2
+        peak = min(mid, h["y"]) - lift * S
+        up = math.sqrt(2 * GRAVITY * (mid - peak))
+        seconds = up / GRAVITY + math.sqrt(2 * (h["y"] - peak) / GRAVITY)
+        return ((h["low"] + h["high"]) / 2 - b["x"]) / seconds, -up
+
+    def help_aim(self, b):
+        """Nudge a throw that's roughly on target, since flinging with a mouse is hard."""
+        h = self.rim
+        mid, middle = b["y"] - BALL / 2, (h["low"] + h["high"]) / 2
+        under = b["vy"] ** 2 - 2 * GRAVITY * (mid - h["y"])
+        if b["vy"] >= 0 or under <= 0:
+            return                                     # too weak to get up there
+        seconds = (-b["vy"] + math.sqrt(under)) / GRAVITY
+        miss = b["x"] + b["vx"] * seconds - middle
+        if abs(miss) < 170 * S:
+            b["vx"] -= miss * 0.75 / seconds
+
+    def shot(self, b):
+        """Follow a shot until it scores or lands. Returns whether it went in."""
+        b["locked"], spin, went_in = True, 0.0, False
+        for _ in range(FPS * 8):
+            event = self.fly(b)
+            spin += b["vx"] / FPS / (BALL / 2)
+            self.draw_ball(b["x"], b["y"], spin)
+            self.idle(went_in)
+            yield
+            if event == "score":
+                went_in, scored_at = True, time.monotonic()
+            if went_in:
+                t = time.monotonic() - scored_at
+                self.draw_hoop(math.sin(t * 16) * max(0, 1 - t * 1.6))
+            if event == "floor":
+                break
+        self.draw_hoop(0)
+        b["locked"] = False
+        return went_in
+
+    def draw_hoop(self, sway):
+        k = ("hoop", round(sway * 6))
+        if k not in self.frames:
+            pic = to_pixbuf(P.hoop(S, k[1] / 6))
+            self.frames[k] = pic if self.rim["side"] > 0 else pic.flip(True)
+        self.hoop.paint(self.frames[k], self.rim["x"], self.rim["y"] - P.HOOP["rim_y"] * S)
+
+    def do_hoops(self, kind):
+        """First to three. You fling the ball at the hoop, then the pet takes its turn."""
+        ax, _, aw, ah = self.area
+        side, h = (1 if self.x < ax + aw / 2 else -1), P.HOOP
+        x = ax + aw - h["w"] * S if side > 0 else ax
+
+        def across(v):                                 # hoop units to screen, mirrored on the left
+            return x + (v if side > 0 else h["w"] - v) * S
+        y = self.floor - min(400 * S, ah * 0.48)
+        ends = sorted((across(h["rim_left"]), across(h["board"])))
+        self.rim = dict(side=side, x=x, y=y, low=ends[0], high=ends[1], tip=across(h["rim_left"]),
+                        board=across(h["board"]), top=y - (h["rim_y"] - h["board_top"]) * S,
+                        bottom=y + (h["board_bottom"] - h["rim_y"]) * S)
+        name, you, me = P.PETS[self.pet]["name"], 0, 0
+        try:
+            self.frames.clear()
+            self.draw_hoop(0)
+            spot = ax + aw * (0.42 if side > 0 else 0.58)
+            yield from self.walk(spot)
+            head, text = "First to 3 wins!", "Drag the ball and fling it into the hoop."
+            while True:
+                b = self.ball = dict(x=spot + side * SIZE * 0.6, y=self.floor, vx=0, vy=0, held=False, moved=0,
+                                     trail=[], offset=(0, 0), locked=False,
+                                     reach=(ax, ax + aw * 0.68) if side > 0 else (ax + aw * 0.32, ax + aw))
+                self.draw_ball(b["x"], b["y"])
+                self.extra.get_window().set_cursor(Gdk.Cursor.new_from_name(self.extra.get_display(), "grab"))
+                self.hoop.get_window().raise_()        # so the ball drops behind the net
+                while True:
+                    ev = yield from self.ask(kind, text, [("shoot", "Shoot for me")], head=head,
+                                             note=f"You {you} · {name} {me}")
+                    if ev not in ("pet", "bubble"):
+                        break
+                    self.bubble.hide()
+                    yield from self.hop(1)
+                if ev not in ("grab", "shoot"):
+                    return ev
+                self.bubble.hide()
+                if ev == "shoot":
+                    b["vx"], b["vy"] = self.aim(b)
+                    b["vx"] *= random.uniform(0.86, 1.14)
+                else:
+                    while b["held"]:
+                        self.draw_ball(b["x"], b["y"])
+                        self.idle(True)
+                        if time.monotonic() - b["trail"][-1][0] > 15:
+                            b["held"] = False
+                        yield
+                    self.help_aim(b)
+                yours = yield from self.shot(b)
+                if yours:
+                    you += 1
+                    self.earn(hearts=1)
+                    yield from self.hop(1)
+                mine = False
+                if you < 3:
+                    yield from self.fetch(b, spot, side)
+                    self.sound()
+                    for i in range(8):                 # wind up, then shoot
+                        self.draw("happy", up=math.sin(i / 7 * math.pi) * 30 * S)
+                        self.draw_ball(self.x + side * SIZE * 0.2, self.floor - SIZE * (0.4 + i * 0.06))
+                        yield
+                    b.update(x=self.x + side * SIZE * 0.2, y=self.floor - SIZE * 0.85)
+                    b["vx"], b["vy"] = self.aim(b, random.uniform(105, 150))
+                    if random.random() > 0.5:
+                        b["vx"] *= random.choice((0.86, 0.9, 1.1, 1.14))
+                    mine = yield from self.shot(b)
+                    if mine:
+                        me += 1
+                        yield from self.hop(2)
+                if you == 3 or me == 3:
+                    self.extra.clear()
+                    self.ball = None
+                    if you == 3:
+                        self.earn(hearts=2)
+                    yield from self.hop(2)
+                    ev = yield from self.read(kind, f"Final score: you {you}, {name} {me}.", [("again", "Rematch")],
+                                              head="You win! 🏆" if you == 3 else f"{name} wins! 🏀", happy=True)
+                    if ev != "again":
+                        return ev
+                    self.bubble.hide()
+                    you = me = 0
+                    head, text = "Rematch!", "Your shot first."
+                    continue
+                yield from self.fetch(b, spot, side)
+                head = {(True, True): "We both scored!", (True, False): "Swish! Nice shot!",
+                        (False, True): "I scored!", (False, False): "We both missed!"}[yours, mine]
+                text = "Your turn."
+        finally:
+            self.ball = self.rim = None
+            self.extra.clear()
+            self.hoop.clear()
+            self.frames.clear()
+
+    def fetch(self, b, spot, side):
+        """Get the rebound and dribble it back."""
+        yield from self.chase(b)
+        b["locked"] = True
+        for _ in self.walk(spot, 400):
+            way = 1 if spot > self.x else -1
+            self.draw_ball(self.x + way * SIZE * 0.36,
+                           self.floor - abs(math.sin(time.monotonic() * 9)) * SIZE * 0.34, time.monotonic() * 4)
+            yield
+        b["locked"] = False
+
+    def chase(self, b):
+        """Move the ball and the pet until the pet has it. Returns whether it was caught in the air."""
+        ax, _, aw, _ = self.area
+        spin, free, stuck = 0.0, 0.0, time.monotonic()
+        dt = 1 / FPS
+        while True:
+            if b["held"]:
+                free = 0.0
+                if b["trail"] and time.monotonic() - b["trail"][-1][0] > 15:
+                    b["held"] = False                  # never let go: treat it as dropped
+            else:
+                free += dt
+                self.fly(b)
+                spin += b["vx"] * dt / (BALL / 2)
+            self.draw_ball(b["x"], b["y"], spin)
+            gap, height = b["x"] - self.x, self.floor - b["y"]
+            near = abs(gap) < SIZE * 0.32
+            if free > 0.45 and near and height < SIZE * 1.05:
+                if height < SIZE * 0.3:
+                    return False
+                for i in range(1, 9):                  # leap up and take it on the way
+                    up = math.sin(i / 8 * math.pi) * height * 0.7
+                    self.draw("happy", up=up)
+                    self.draw_ball(self.x, self.floor - up - SIZE * 0.3, spin)
+                    yield
+                return True
+            # Watch while it's held, and run once it's flying. Tired pets get faster, so it always ends.
+            pace = min(620, 330 + 12 * (time.monotonic() - stuck)) * S * dt
+            if b["held"] or free < 0.2 or abs(gap) <= pace:
+                self.idle(True)
+            else:
+                self.x += math.copysign(pace, gap)
+                self.x = min(max(self.x, ax + SIZE * 0.4), ax + aw - SIZE * 0.4)
+                self.draw("walk", flip=gap < 0)
+            yield
+
+    def do_treat(self, kind):
+        text = "Got a treat for me? Or just pat me. Click me!"
+        while True:
+            ev = yield from self.ask(kind, text, [("treat", "Give treat")], happy=text[0] != "G")
+            if ev == "treat":
+                self.earn(hearts=1)
+                self.bubble.hide()
+                yield from self.hop(2)
+                text = random.choice(("Nom nom nom! 🍪", "Best treat ever!", "You're my favourite human."))
+            elif ev == "pet":
+                self.earn(hearts=1)
+                self.sound()
+                yield from self.hearts()
+                text = random.choice(("Mmm, right there.", "Don't stop!", "I love pats."))
+            elif ev != "bubble":
+                return ev
+
+    def do_hide(self, kind):
+        ev = yield from self.read(kind, "Hide and seek? I'll peek out from the bottom of the screen. Click me when you spot me!",
+                                  [("go", "Go hide")])
+        if ev != "go":
+            return ev
+        self.bubble.hide()
+        yield from self.walk(self.edge(), 420)
+        ax, _, aw, _ = self.area
+        self.event, start, found = None, time.monotonic(), False
+        while not found and time.monotonic() - start < 40:
+            self.x = ax + random.uniform(0.08, 0.92) * aw
+            for i in range(75):
+                rise = min(1, i / 8, (74 - i) / 8)
+                pic = self.picture("sit")
+                h = max(S, round(SIZE * 0.62 * rise))
+                self.body.paint(pic.new_subpixbuf(0, 0, pic.get_width(), h), self.x - SIZE / 2, self.floor - h)
+                if self.event == "pet":
+                    found = True
+                    break
+                yield
+            else:
+                self.body.clear()
+                for _ in range(random.randint(15, 45)):
+                    yield
+        took = time.monotonic() - start
+        if found:
+            self.earn(hearts=2)
+        yield from self.hop(2)
+        head = "You found me!" if found else "I win!"
+        text = f"It only took you {took:.0f} seconds." if found else "I'm a very good hider."
+        return (yield from self.read(kind, text, head=head, happy=True))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="A cartoon pet that visits with news, facts and tiny breaks.")
+    ap.add_argument("--kind", choices=C.KINDS, help="start this activity, also if the app is already running")
+    ap.add_argument("--pet", choices=P.PETS, help="start with this pet")
+    ap.add_argument("--open", choices=("play", "saved", "topics", "friends", "settings", "quit"),
+                    help="open a window (or quit) in the running app")
+    opts = ap.parse_args()
+    GLib.set_prgname("desktop-buddy")        # lets the desktop match windows to the menu icon
+    app = Buddy(opts)
+    if opts.open or opts.kind:
+        app.register(None)
+        if app.get_is_remote():              # already running, so just pass the request on
+            if opts.kind:
+                app.activate_action("start", GLib.Variant("s", opts.kind))
+            if opts.open:
+                app.activate_action(opts.open, None)
+            Gio.bus_get_sync(Gio.BusType.SESSION, None).flush_sync(None)
+            return
+        if opts.open == "quit":
+            return
+        if opts.open:
+            GLib.idle_add(lambda: app.activate_action(opts.open, None) and False)
+    app.run([])
+    os._exit(0)              # don't wait for downloads; files are always saved whole
+
+
+if __name__ == "__main__":
+    main()

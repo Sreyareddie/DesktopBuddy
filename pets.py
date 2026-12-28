@@ -1,0 +1,780 @@
+"""The pets, drawn as smooth cartoon shapes on a 200x200 canvas.
+
+render(pet, size, pose, t) returns a PIL RGBA image, where t is the time in
+seconds. Poses: sit, blink, happy (facing you) and walk (heading right).
+"""
+import math
+
+import cairo
+from PIL import Image
+
+UNITS = 200
+GROUND = 192               # where the feet touch, in canvas units
+PETS = {
+    "dog":     dict(name="Biscuit", main="#E9B06C", dark="#B8743A", light="#FFF1DA", line="#6B3F22"),
+    "cat":     dict(name="Pixel",   main="#A9B3C9", dark="#7C88A3", light="#F5F7FC", line="#414A63"),
+    "bunny":   dict(name="Clover",  main="#FBF1EE", dark="#E8D3CF", light="#FFFFFF", line="#8A6670"),
+    "fox":     dict(name="Ember",   main="#F78D45", dark="#6B382B", light="#FFF6EA", line="#74331C"),
+    "penguin": dict(name="Waddles", main="#4A5F8A", dark="#384A70", light="#FBFDFF", line="#222F4D"),
+    "frog":    dict(name="Mochi",   main="#8AD36C", dark="#62B14C", light="#ECF9CC", line="#2F6B37"),
+    "panda":   dict(name="Bao",     main="#FBFAF8", dark="#45434F", light="#FFFFFF", line="#35333F"),
+    "redpanda": dict(name="Maple",  main="#D9683A", dark="#5B3028", light="#FFF4E6", line="#5E2A1C"),
+    "hamster": dict(name="Peanut",  main="#F3C27E", dark="#DFA25A", light="#FFF8EC", line="#80532B"),
+    "owl":     dict(name="Hoot",    main="#A98467", dark="#86644B", light="#F8EBD8", line="#4E3727"),
+    "turtle":  dict(name="Shelly",  main="#A6D989", dark="#7FBF68", light="#F6F3CF", line="#3C6640", shell="#B98650"),
+}
+PINK, BEAK, EYE, WHITE = "#FF9DB0", "#FFB43F", "#2A2130", "#FFFFFF"
+TAU = 2 * math.pi
+# Each pose repeats after this many seconds. All speeds below are multiples of
+# the loop's base speed, so the first and last frames meet without a jump.
+DARK_PAWS = ("fox", "panda", "redpanda")
+TAILS = ("dog", "cat", "bunny", "fox", "redpanda")
+BIRDS = ("penguin", "owl")
+LOOP = {"sit": TAU / 1.1, "blink": TAU / 1.1, "happy": TAU / 2.2, "walk": TAU / 11}
+
+
+def rgb(c):
+    return tuple(int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+def mix(c, other, k):
+    return tuple(a + (b - a) * k for a, b in zip(rgb(c), rgb(other)))
+
+
+class Pen:
+    def __init__(self, c, line):
+        self.c, self.line, self.wear = c, rgb(line), None
+        c.set_line_join(cairo.LINE_JOIN_ROUND)
+        c.set_line_cap(cairo.LINE_CAP_ROUND)
+
+    def finish(self, colour, outline=4.0, shade=True):
+        """Fill the current path softly lit from above, then outline it."""
+        c = self.c
+        if shade:
+            x0, y0, x1, y1 = c.path_extents()
+            g = cairo.LinearGradient(x0, y0, x0 + (x1 - x0) * 0.25, y1)
+            g.add_color_stop_rgb(0, *mix(colour, "#FFFFFF", 0.22))
+            g.add_color_stop_rgb(0.5, *rgb(colour))
+            g.add_color_stop_rgb(1, *mix(colour, "#7A3E58", 0.13))
+            c.set_source(g)
+        else:
+            c.set_source_rgb(*rgb(colour))
+        if outline:
+            c.fill_preserve()
+            c.set_source_rgb(*self.line)
+            c.set_line_width(outline)
+            c.stroke()
+        else:
+            c.fill()
+
+    def oval_path(self, x, y, rx, ry, rot=0):
+        c = self.c
+        c.save()
+        c.translate(x, y)
+        c.rotate(rot)
+        c.scale(rx, ry)
+        c.new_sub_path()
+        c.arc(0, 0, 1, 0, TAU)
+        c.restore()
+
+    def oval(self, x, y, rx, ry, colour, rot=0, outline=4.0, shade=True):
+        self.oval_path(x, y, rx, ry, rot)
+        self.finish(colour, outline, shade)
+
+    def blob(self, pts, colour, outline=4.0, shade=True):
+        """A smooth closed curve through the given points."""
+        self.blob_path(pts)
+        self.finish(colour, outline, shade)
+
+    def blob_path(self, pts):
+        n = len(pts)
+        self.c.move_to(*pts[0])
+        for i in range(n):
+            a, b, d, e = pts[i - 1], pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
+            self.c.curve_to(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6,
+                            d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, *d)
+        self.c.close_path()
+
+    def limb(self, x0, y0, x1, y1, width, colour):
+        """A rounded leg or tail with an outline."""
+        c = self.c
+        for w, col in ((width + 8, self.line), (width, rgb(colour))):
+            c.move_to(x0, y0)
+            c.line_to(x1, y1)
+            c.set_line_width(w)
+            c.set_source_rgb(*col)
+            c.stroke()
+
+    def curve(self, x0, y0, x1, y1, x2, y2, width=3.6, colour=None):
+        c = self.c
+        c.move_to(x0, y0)
+        c.curve_to(x0 + (x1 - x0) * 2 / 3, y0 + (y1 - y0) * 2 / 3,
+                   x2 + (x1 - x2) * 2 / 3, y2 + (y1 - y2) * 2 / 3, x2, y2)
+        c.set_line_width(width)
+        c.set_source_rgb(*(rgb(colour) if colour else self.line))
+        c.stroke()
+
+    def glow(self, x, y, rx, ry, colour, alpha):
+        c = self.c
+        c.save()
+        c.translate(x, y)
+        c.scale(rx, ry)
+        g = cairo.RadialGradient(0, 0, 0.2, 0, 0, 1)
+        g.add_color_stop_rgba(0, *rgb(colour), alpha)
+        g.add_color_stop_rgba(1, *rgb(colour), 0)
+        c.set_source(g)
+        c.arc(0, 0, 1, 0, TAU)
+        c.fill()
+        c.restore()
+
+
+def eyes(p, pose, gap, y, turn, size=1.0):
+    for side in (-1, 1):
+        # When the head turns, the far eye gets a little narrower.
+        w = size * (1 - 0.18 * turn * (side > 0))
+        x = side * gap + turn * 15 - turn * 4 * (side > 0)
+        if pose == "blink":
+            p.curve(x - 9 * w, y, x, y + 8, x + 9 * w, y, 4)
+        elif pose == "happy":
+            p.curve(x - 10 * w, y + 4, x, y - 13, x + 10 * w, y + 4, 4.4)
+        else:
+            p.oval(x, y, 9.5 * w, 12.5 * size, EYE, outline=0, shade=False)
+            p.oval(x + 3 * w, y - 5 * size, 3.8 * w, 4.6 * size, WHITE, outline=0, shade=False)
+            p.oval(x - 3.5 * w, y + 5 * size, 1.9 * w, 2.2 * size, WHITE, outline=0, shade=False)
+
+
+def cheeks(p, gap, y, turn, alpha=0.75):
+    for side in (-1, 1):
+        far = turn * (side > 0)
+        p.glow(side * gap + turn * 11 - far * 12, y, 11 - far * 3, 8, "#FF7F98", alpha)
+
+
+def mouth(p, x, y, happy, w=8):
+    if happy:
+        c = p.c
+        c.move_to(x - w - 2, y)
+        c.curve_to(x - w, y + 19, x + w, y + 19, x + w + 2, y)
+        c.curve_to(x + 4, y + 4, x - 4, y + 4, x - w - 2, y)
+        c.close_path()
+        path = c.copy_path()
+        c.set_source_rgb(*rgb("#8C2F45"))
+        c.fill()
+        c.save()
+        c.append_path(path)
+        c.clip()
+        p.oval(x, y + 15, 7, 7, "#FF8FA3", outline=0, shade=False)
+        c.restore()
+        c.append_path(path)
+        c.set_source_rgb(*p.line)
+        c.set_line_width(3.2)
+        c.stroke()
+    else:
+        p.curve(x - w, y, x - w / 2, y + 8, x, y, 3.2)
+        p.curve(x, y, x + w / 2, y + 8, x + w, y, 3.2)
+
+
+def flip_points(pts, side):
+    return [(x * side, y) for x, y in pts]
+
+
+def head(p, pet, pose, turn, t, bounce=0):
+    bare_head(p, pet, pose, turn, t, bounce)
+    if p.wear:
+        wear(p, pet, p.wear, turn)
+
+
+def bare_head(p, pet, pose, turn, t, bounce=0):
+    """The head, centred on 0,0. turn goes from 0 (front) to 1 (looking right)."""
+    k = PETS[pet]
+    m, dk, lt = k["main"], k["dark"], k["light"]
+    c = p.c
+    happy = pose == "happy"
+    fx = turn * 15
+    twitch = max(0, math.sin(t * (2.2 if happy else 1.1))) ** 12 * 0.16
+
+    if pet in ("cat", "fox"):
+        for side in (-1, 1):
+            c.save()
+            c.translate(side * 33 + turn * 3, -30)
+            c.rotate(side * (0.05 + (twitch if side > 0 else 0)) + bounce * 0.05)
+            tall = 40 if pet == "fox" else 34
+            outer = [(-20, 8), (-12, -tall * 0.6), (3, -tall), (13, -tall * 0.55), (21, 10)]
+            p.blob(flip_points(outer, side), dk if pet == "fox" else m)
+            inner = [(-9, 4), (-5, -tall * 0.42), (2, -tall * 0.68), (8, -tall * 0.36), (12, 6)]
+            p.blob(flip_points(inner, side), m if pet == "fox" else PINK, outline=0)
+            c.restore()
+    elif pet == "bunny":
+        for side in (-1, 1):
+            c.save()
+            c.translate(side * 21 + turn * 2, -34)
+            c.rotate(side * (0.16 + (twitch if side > 0 else 0)) - turn * 0.38 - bounce * 0.14)
+            p.oval(0, -28, 13, 36, m)
+            p.oval(0, -25, 6.5, 25, PINK, outline=0)
+            c.restore()
+    elif pet == "frog":
+        for side in (-1, 1):
+            p.oval(side * 32 + turn * 9, -32, 20, 20, m)
+    elif pet in ("panda", "hamster", "redpanda"):
+        r, x, y = {"panda": (17, 39, -34), "hamster": (14, 36, -36), "redpanda": (18, 41, -31)}[pet]
+        for side in (-1, 1):
+            far = 1 - 0.15 * turn * (side > 0) + (twitch * 0.5 if side > 0 else 0)
+            p.oval(side * x + turn * 3, y, r * far, r, {"panda": dk, "redpanda": lt}.get(pet, m))
+            if pet != "panda":
+                p.oval(side * x + turn * 3, y + 2, r * 0.55 * far, r * 0.55,
+                       PINK if pet == "hamster" else dk, outline=0)
+    elif pet == "owl":
+        for side in (-1, 1):
+            p.blob(flip_points([(18, -34), (30, -46), (46, -60), (47, -40), (44, -20)], side), dk)
+
+    # The skull
+    rx, ry = {"frog": (60, 42), "penguin": (50, 46), "owl": (52, 45), "turtle": (47, 41),
+              "hamster": (57, 45)}.get(pet, (55, 47))
+    if pet == "fox":
+        p.blob([(0, -45), (38, -36), (59, 2), (40, 32), (0, 47), (-40, 32), (-59, 2), (-38, -36)], m)
+    else:
+        p.oval(0, 0, rx, ry, m)
+
+    # Markings stay inside the head
+    c.save()
+    p.oval_path(0, 0, rx - 2, ry - 2)
+    c.clip()
+    if pet == "dog":
+        p.oval(26 + fx, -8, 23, 27, mix_hex(m, dk, 0.55), rot=0.2, outline=0)
+        p.oval(fx * 0.7, -46, 9, 24, lt, outline=0)
+        p.oval(fx * 1.35, 24, 28, 21, lt, outline=0)
+    elif pet == "cat":
+        for x, h in ((-13, 15), (0, 21), (13, 15)):
+            p.limb_plain(x + fx * 0.6, -48, x * 0.8 + fx * 0.6, -48 + h + 4, 7, dk)
+        p.oval(fx * 1.3, 25, 22, 15, lt, outline=0)
+    elif pet == "fox":
+        for side in (-1, 1):
+            p.oval(side * 37 + fx, 28, 34, 25, lt, rot=side * -0.45, outline=0)
+        p.oval(fx * 1.3, 30, 20, 20, lt, outline=0)
+    elif pet == "penguin":
+        for side in (-1, 1):
+            p.oval(side * 18 + fx, 8, 24, 28, lt, outline=0)
+        p.oval(fx, 26, 30, 20, lt, outline=0)
+    elif pet == "panda":
+        for side in (-1, 1):
+            p.oval(side * 25 + fx, 4, 16, 20, dk, rot=side * 0.45, outline=0)
+    elif pet == "redpanda":
+        for side in (-1, 1):
+            p.oval(side * 40 + fx, 20, 24, 19, lt, rot=side * -0.5, outline=0)
+            p.oval(side * 23 + fx, -20, 9, 6, lt, rot=side * 0.3, outline=0)
+            p.oval(side * 33 + fx * 0.9, 27, 7, 15, m, rot=side * 0.35, outline=0)
+        p.oval(fx * 1.3, 26, 20, 16, lt, outline=0)
+    elif pet == "hamster":
+        p.oval(fx * 0.7, -44, 11, 20, dk, outline=0)
+        for side in (-1, 1):
+            p.oval(side * 27 + fx, 26, 29, 23, lt, outline=0)
+    elif pet == "owl":
+        for side in (-1, 1):
+            p.oval(side * 21 + fx, 3, 24, 25, lt, outline=0)
+    elif pet == "turtle":
+        p.oval(fx, 42, 40, 20, mix_hex(m, lt, 0.55), outline=0)
+    elif pet == "frog":
+        p.oval(fx, 40, 48, 22, mix_hex(m, lt, 0.7), outline=0)
+    c.restore()
+    p.glow(-18, -26, 20, 11, "#FFFFFF", 0.35)
+
+    if pet == "frog":
+        for side in (-1, 1):
+            if pose == "sit":
+                p.oval(side * 32 + fx, -32, 14.5, 14.5, WHITE, outline=0, shade=False)
+            else:
+                p.oval(side * 32 + fx, -31, 17.5, 17.5, mix_hex(m, lt, 0.2), outline=0, shade=False)
+        eyes(p, pose, 32, -31, turn, 0.82)
+        cheeks(p, 42, 6, turn, 0.8)
+        if happy:
+            mouth(p, fx, 6, True, 15)
+        else:
+            p.curve(fx - 24, 6, fx, 21, fx + 24, 6, 3.8)
+        return
+    if pet == "turtle":
+        eyes(p, pose, 21, -2, turn, 0.95)
+        cheeks(p, 33, 14, turn)
+        if happy:
+            mouth(p, fx * 1.2, 14, True, 9)
+        else:
+            p.curve(fx * 1.2 - 11, 15, fx * 1.2, 25, fx * 1.2 + 11, 15, 3.6)
+        return
+    if pet == "owl":
+        eyes(p, pose, 21, 2, turn, 1.12)
+        cheeks(p, 40, 21, turn, 0.6)
+        bx = fx * 1.5
+        p.blob([(bx - 7, 11), (bx, 8), (bx + 7, 11), (bx, 25 if happy else 22)], BEAK, outline=3)
+        return
+    if pet == "penguin":
+        eyes(p, pose, 20, 0, turn, 0.88)
+        cheeks(p, 33, 16, turn)
+        bx = fx * 1.5
+        if happy:
+            p.blob([(bx - 9, 14), (bx, 26), (bx + 9, 14)], "#E88F22", outline=3)
+        p.blob([(bx - 12, 11), (bx, 6), (bx + 12 + turn * 6, 11), (bx + turn * 5, 19)], BEAK, outline=3)
+        return
+
+    if pet == "panda":                            # light eyes, to stand out on the dark patches
+        if pose == "sit":
+            for side in (-1, 1):
+                p.oval(side * 24 + turn * 15 - turn * 4 * (side > 0), 1, 11.5, 14.5, WHITE, outline=0, shade=False)
+        line, p.line = p.line, (p.line if pose == "sit" else rgb(WHITE))
+        eyes(p, pose, 24, 1, turn, 0.95)
+        p.line = line
+    else:
+        eyes(p, pose, {"cat": 25}.get(pet, 24), 1, turn)
+    cheeks(p, 39, 19, turn, 0.85 if pet == "bunny" else 0.6)
+    nx = fx * 1.45
+    if pet == "dog":
+        mouth(p, nx, 24, happy, 9)
+        p.oval(nx, 16, 9.5, 7, "#4A2D28", outline=0)
+        p.oval(nx - 3, 13.5, 3, 1.8, WHITE, outline=0, shade=False)
+        for side in (-1, 1):                      # floppy ears go on top
+            c.save()
+            far = turn * (side > 0)
+            c.translate(side * 45 + turn * 2 + far * 8, -26)
+            c.scale(1 - far * 0.35, 1 - far * 0.08)
+            c.rotate(side * (-0.1 - bounce * 0.22 - (twitch if side < 0 else 0)))
+            ear = [(-7, -9), (9, -7), (18, 18), (17, 45), (4, 55), (-9, 42), (-11, 14)]
+            p.blob(flip_points(ear, side), dk)
+            c.restore()
+    elif pet in ("fox", "panda", "redpanda"):
+        mouth(p, nx, 25, happy, 8)
+        p.oval(nx, 18, 8, 6, "#3C2224", outline=0)
+        p.oval(nx - 2.5, 16, 2.4, 1.5, WHITE, outline=0, shade=False)
+    else:
+        mouth(p, nx, 21, happy, 7)
+        p.blob([(nx - 6, 13), (nx + 6, 13), (nx, 20)], "#F2798F", outline=0)
+        if pet == "cat":
+            for side in (-1, 1):
+                for y0, y1 in ((17, 13), (24, 26)):
+                    p.curve(side * 42 + fx * 0.6, y0, side * 54, y0 - 1, side * 66 + fx * 0.3, y1, 2.4)
+
+
+OUTFITS = {"bow": "Bow", "scarf": "Scarf", "flower": "Flower", "shades": "Sunglasses", "party": "Party hat",
+           "crown": "Crown", "santa": "Winter hat", "witch": "Witch hat"}
+
+
+def season(month, day):
+    """What pets put on by themselves at this time of year, if anything."""
+    if month == 12:
+        return "santa"
+    if month == 10 and day >= 20:
+        return "witch"
+    return {1: "scarf", 2: "scarf", 3: "flower", 4: "flower", 5: "shades", 6: "shades", 11: "scarf"}.get(month)
+
+
+def wear(p, pet, item, turn):
+    """Draw an outfit in the head's own space."""
+    c = p.c
+    top = {"frog": -40, "turtle": -40, "owl": -43, "penguin": -39, "hamster": -43}.get(pet, -45)
+    fx = turn * 15
+    line = p.line
+    c.save()
+    if item == "scarf":
+        p.line = rgb("#8E2F3E")
+        c.translate(turn * -4, -top - 1)
+        p.blob([(14, 2), (27, 4), (29, 31), (15, 33)], "#E2596B", outline=3)
+        p.blob([(-40, -8), (0, 3), (40, -8), (42, 4), (0, 16), (-42, 4)], "#EF6F7F", outline=3)
+    elif item == "shades":
+        y = -31 if pet == "frog" else 0
+        gap = 32 if pet == "frog" else 24
+        p.line = rgb("#1E1B26")
+        p.curve(-gap + fx, y - 5, fx, y - 10, gap + fx, y - 5, 5)
+        for side in (-1, 1):
+            x = side * gap + fx - turn * 4 * (side > 0)
+            p.blob([(x - 17, y - 9), (x + 17, y - 9), (x + 15, y + 8), (x, y + 14), (x - 15, y + 8)], "#3A3548", outline=3)
+            p.oval(x - 6, y - 4, 5, 2.6, "#A79FC0", rot=-0.5, outline=0, shade=False)
+    elif item in ("bow", "flower"):
+        c.translate(30 + turn * 3, top + 11)
+        c.rotate(0.35)
+        if item == "bow":
+            p.line = rgb("#A23A63")
+            for side in (-1, 1):
+                p.blob(flip_points([(2, 0), (18, -12), (22, 0), (18, 12)], side), "#FF8FB4", outline=3)
+            p.oval(0, 0, 5.5, 6.5, "#FF6F9F", outline=3)
+        else:
+            p.line = rgb("#B8587F")
+            for i in range(5):
+                a = i * TAU / 5
+                p.oval(math.cos(a) * 9, math.sin(a) * 9, 7.5, 7.5, "#FFC1D8", outline=2.4)
+            p.oval(0, 0, 6, 6, "#FFD257", outline=2.4)
+    else:
+        c.translate(turn * 5, top + 7)
+        c.rotate(-0.08 + turn * 0.1)
+        if item == "santa":
+            p.line = rgb("#8A2230")
+            p.blob([(-27, 0), (-20, -20), (2, -34), (30, -27), (38, -10), (28, -14), (26, 0)], "#E4485A", outline=3)
+            p.line = rgb("#A79CA8")
+            p.oval(38, -8, 8, 8, WHITE, outline=3)
+            p.blob([(-31, -5), (0, -9), (31, -5), (32, 5), (0, 2), (-32, 5)], WHITE, outline=3)
+        elif item == "party":
+            p.line = rgb("#3D4E94")
+            c.move_to(-19, 0)
+            c.curve_to(-8, 5, 8, 5, 19, 0)
+            c.line_to(1, -35)
+            c.close_path()
+            p.finish("#7FA6FF", 3)
+            for x, y, col in ((-8, -5, "#FFD257"), (6, -8, "#FF8FB4"), (-1, -19, "#FFFFFF")):
+                p.oval(x, y, 3.2, 3.2, col, outline=0, shade=False)
+            p.oval(1, -36, 6, 6, "#FFD257", outline=2.6)
+        elif item == "crown":
+            p.line = rgb("#9A6A10")
+            c.move_to(-23, 2)
+            for x, y in ((-27, -24), (-12, -12), (0, -30), (12, -12), (27, -24), (23, 2)):
+                c.line_to(x, y)
+            c.curve_to(10, 6, -10, 6, -23, 2)
+            c.close_path()
+            p.finish("#FFCF4A", 3)
+            for x, col in ((-13, "#6FB7FF"), (0, "#FF6F91"), (13, "#7BD88F")):
+                p.oval(x, -4, 3.4, 3.4, col, outline=0, shade=False)
+        elif item == "witch":
+            p.line = rgb("#2B2140")
+            p.blob([(-20, -2), (-10, -24), (6, -36), (13, -30), (11, -20), (20, -2)], "#6A55A0", outline=3)
+            p.oval(0, 0, 40, 7, "#6A55A0", outline=3)
+            p.limb_plain(-16, -8, 16, -8, 6, "#FFA63D")
+    p.line = line
+    c.restore()
+
+
+def mix_hex(a, b, k):
+    return "#" + "".join(f"{round(v * 255):02X}" for v in mix(a, b, k))
+
+
+def _limb_plain(self, x0, y0, x1, y1, width, colour):
+    self.c.move_to(x0, y0)
+    self.c.line_to(x1, y1)
+    self.c.set_line_width(width)
+    self.c.set_source_rgb(*rgb(colour))
+    self.c.stroke()
+
+
+Pen.limb_plain = _limb_plain
+
+
+def tail(p, pet, x, y, side, t, speed):
+    """side is 1 for a tail pointing right, -1 for left."""
+    k = PETS[pet]
+    c = p.c
+    wag = math.sin(t * speed) * (0.28 if speed > 4 else 0.1)
+    c.save()
+    c.translate(x, y)
+    c.scale(side, 1)
+    c.rotate(wag)
+    if pet == "dog":
+        p.blob([(-6, 8), (12, 2), (25, -20), (35, -21), (35, -5), (20, 15), (0, 20)], k["main"])
+    elif pet == "cat":
+        for w, col in ((21, p.line), (13, rgb(k["main"]))):
+            c.move_to(-4, 10)
+            c.curve_to(32, 14, 36, -14, 24, -28)
+            c.curve_to(18, -38, 26, -48, 34, -46)
+            c.set_line_width(w)
+            c.set_source_rgb(*col)
+            c.stroke()
+        p.limb_plain(29, -46, 34, -46, 13, k["dark"])
+    elif pet == "bunny":
+        p.oval(8, 8, 14, 13, WHITE)
+    elif pet in ("fox", "redpanda"):
+        shape = [(-8, 12), (14, 8), (22, -20), (40, -44), (56, -26), (52, 6), (30, 26), (4, 28)]
+        p.blob(shape, k["main"])
+        c.save()
+        p.blob_path(shape)
+        c.clip()
+        if pet == "fox":
+            p.oval(46, -38, 24, 22, k["light"], rot=0.5, outline=0)
+        else:
+            p.oval(46, -44, 24, 14, k["dark"], rot=0.5, outline=0)
+            for x0, y0, x1, y1 in ((16, -26, 60, -8), (12, -4, 58, 12), (6, 10, 40, 34)):
+                p.limb_plain(x0, y0, x1, y1, 7, mix_hex(k["main"], "#FFE2BF", 0.6))
+        c.restore()
+        p.blob_path(shape)
+        c.set_source_rgb(*p.line)
+        c.set_line_width(4)
+        c.stroke()
+    c.restore()
+
+
+def front(p, pet, pose, t):
+    k = PETS[pet]
+    m, dk, lt = k["main"], k["dark"], k["light"]
+    c = p.c
+    happy = pose == "happy"
+    breath = math.sin(t * 2.2)
+    if pet in TAILS:
+        tail(p, pet, 132, 158, 1, t, 13.2 if happy else 3.3)
+    if pet in BIRDS:
+        for x in (80, 120):
+            p.oval(x, 185, 17, 7, BEAK)
+        lift = 1.25 + math.sin(t * 15.4) * 0.3 if happy else 0.12 + breath * 0.04
+        for side in (-1, 1):
+            c.save()
+            c.translate(100 + side * 41, 122)
+            c.rotate(-side * lift)
+            p.oval(side * 5, 23, 11, 28, dk, rot=-side * 0.12)
+            c.restore()
+        p.oval(100, 140, 47 + breath * 0.6, 46, m)
+        p.oval(100, 147, 34, 37, lt, outline=0)
+        if pet == "owl":
+            for x, y in ((86, 138), (100, 138), (114, 138), (93, 150), (107, 150), (100, 162)):
+                p.curve(x - 5, y, x, y + 7, x + 5, y, 3, dk)
+    elif pet == "frog":
+        for side in (-1, 1):
+            p.oval(100 + side * 40, 168, 25, 19, dk, rot=side * 0.35)
+        p.oval(100, 152, 42 + breath * 0.8, 37, m)
+        p.oval(100, 160, 29, 28, lt, outline=0)
+        for side in (-1, 1):
+            p.oval(100 + side * 27, 185, 17, 7, m)
+    else:
+        if pet == "turtle":
+            p.oval(100, 150, 55, 41, k["shell"])
+        elif pet == "panda":
+            for side in (-1, 1):
+                p.oval(100 + side * 37, 148, 11, 21, dk, rot=side * -0.45)
+        p.oval(100, 154, 40 + breath * 0.6, 36, m)
+        p.oval(100, 160, 25, 27, lt, outline=0)
+        for side in (-1, 1):
+            p.oval(100 + side * 20, 183, 16, 9, dk if pet in DARK_PAWS else m if pet == "turtle" else lt)
+    c.save()
+    c.translate(100, {"bunny": 98, "penguin": 80, "owl": 84}.get(pet, 90) + breath * 1.2)
+    c.rotate(math.sin(t * 4.4) * 0.05 if happy else math.sin(t * 1.1) * 0.02)
+    head(p, pet, pose, 0, t)
+    c.restore()
+
+
+def walk(p, pet, t):
+    """Heading right. One stride takes a little over half a second."""
+    k = PETS[pet]
+    m, dk, lt = k["main"], k["dark"], k["light"]
+    c = p.c
+    a = t * 11
+    if pet in BIRDS:
+        c.translate(100, GROUND)
+        c.rotate(math.sin(a) * 0.085)
+        c.translate(-100, -GROUND)
+        for i, x in enumerate((86, 116)):
+            up = max(0, math.sin(a + i * math.pi)) * 9
+            p.oval(x + up * 0.7, 185 - up, 18, 7, BEAK)
+        p.oval(98, 140, 45, 46, m)
+        p.oval(110, 147, 31, 37, lt, outline=0)
+        c.save()
+        c.translate(72, 122)
+        c.rotate(0.3 + math.sin(a) * 0.3)
+        p.oval(0, 22, 11, 28, dk)
+        c.restore()
+        c.translate(102, 80)
+        head(p, pet, "sit", 1, 0)
+        return
+    if pet in ("bunny", "frog"):
+        jump = abs(math.sin(a / 2))
+        stretch = math.sin(a) * 0.5
+        c.translate(0, -jump * 22)
+        c.translate(90, 150)
+        c.rotate(-stretch * 0.16)
+        c.translate(-90, -150)
+        back = dk if pet == "frog" else m
+        if pet == "bunny":
+            tail(p, pet, 44, 146, -1, 0, 0)
+        p.oval(122 + jump * 9, 178, 9, 13, m, rot=-jump * 0.5)
+        p.oval(86, 152, 45, 33, m)
+        p.oval(96, 164, 30, 19, lt, outline=0)
+        p.oval(62 - jump * 8, 184 + jump * 3, 24, 8, back, rot=jump * 0.45)
+        p.oval(64, 163, 25, 22, back, rot=-0.2)
+        c.translate(126, 106 if pet == "bunny" else 118)
+        c.scale(0.9, 0.9)
+        head(p, pet, "sit", 1, 0, bounce=jump)
+        return
+    bob = abs(math.sin(a)) * 4
+    swing = math.sin(a) * 13
+    legs = ((60, -1), (112, 1))
+    paw = dk if pet in DARK_PAWS else m if pet == "turtle" else lt
+    for x, s in legs:                     # far legs
+        p.limb(x + 12, 160, x + 12 - s * swing, 182 - max(0, -s * math.cos(a)) * 6, 13, dk)
+    if pet in TAILS:
+        tail(p, pet, 50, 142 - bob, -1, t, 11)
+    p.oval(88, 148 - bob, 47, 29, m)
+    p.oval(92, 161 - bob, 34, 14, lt, outline=0)
+    if pet == "turtle":
+        shell = [(34, 156 - bob), (40, 128 - bob), (66, 110 - bob), (98, 112 - bob), (124, 132 - bob), (132, 156 - bob), (84, 163 - bob)]
+        p.blob(shell, k["shell"])
+        for x, y, r in ((66, 134, 11), (92, 129, 12), (113, 144, 8), (48, 148, 7), (80, 151, 7)):
+            p.oval(x, y - bob, r, r * 0.8, mix_hex(k["shell"], "#FFE3B0", 0.45), outline=0)
+    for x, s in legs:                     # near legs
+        lift = max(0, s * math.cos(a)) * 6
+        p.limb(x, 160, x + s * swing, 182 - lift, 15, dk if pet == "panda" else m)
+        p.limb_plain(x + s * swing - 1, 183 - lift, x + s * swing + 2, 183 - lift, 14, paw)
+    c.translate(126, 98 - bob * 1.3)
+    c.scale(0.9, 0.9)
+    head(p, pet, "sit", 1, 0, bounce=math.sin(a * 2) * 0.6)
+
+
+def to_image(surface):
+    surface.flush()
+    size = (surface.get_width(), surface.get_height())
+    return Image.frombuffer("RGBa", size, bytes(surface.get_data()), "raw", "BGRa",
+                            surface.get_stride(), 1).convert("RGBA")
+
+
+def render(pet, size, pose="sit", t=0.0, wear=None):
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    c = cairo.Context(surface)
+    c.scale(size / UNITS, size / UNITS)
+    p = Pen(c, PETS[pet]["line"])
+    p.wear = wear
+    if pet in ("bunny", "fox", "redpanda"):          # tall ears and a long tail need more room
+        c.translate(100 + (6 if pose == "walk" else -4), GROUND)
+        c.scale(0.9, 0.9)
+        c.translate(-100, -GROUND)
+    if pose == "walk":
+        walk(p, pet, t)
+    else:
+        front(p, pet, pose, t)
+    return to_image(surface)
+
+
+def face(pet, size):
+    """Just the head, for the settings panel."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    c = cairo.Context(surface)
+    c.scale(size / 150, size / 150)
+    c.translate(75, {"bunny": 98, "frog": 82, "owl": 88}.get(pet, 84))
+    c.scale(0.95, 0.95)
+    head(Pen(c, PETS[pet]["line"]), pet, "sit", 0, 0)
+    return to_image(surface)
+
+
+CORNER = (28, -27)          # where the badge's dot and close button sit, from its centre
+
+
+def badge(pet, size, zoom=1.0, close=False, dot=True):
+    """The pet's face in a round bubble, with a small red dot, or a close button instead."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    c = cairo.Context(surface)
+    c.scale(size / 100, size / 100)
+    c.translate(50, 50)
+    c.scale(zoom, zoom)
+    k = PETS[pet]
+    p = Pen(c, k["line"])
+    p.glow(0, 5, 47, 45, "#28193A", 0.55)
+    p.oval(0, 0, 38, 38, mix_hex(k["main"], "#FFFFFF", 0.78), outline=3.2)
+    c.save()
+    p.oval_path(0, 0, 36.5, 36.5)
+    c.clip()
+    c.translate(0, {"bunny": 13, "frog": 5}.get(pet, 6))
+    c.scale(0.5, 0.5)
+    head(p, pet, "sit", 0, 0)
+    c.restore()
+    if not dot:
+        return to_image(surface)
+    x, y = CORNER
+    r = 15 if close else 9
+    p.oval(x, y, r, r, "#33293D" if close else "#FF5D73", outline=0, shade=not close)
+    p.oval_path(x, y, r, r)
+    c.set_source_rgb(1, 1, 1)
+    c.set_line_width(2.6)
+    c.stroke()
+    if close:
+        for d in (-1, 1):
+            c.move_to(x - 5, y - 5 * d)
+            c.line_to(x + 5, y + 5 * d)
+        c.set_line_width(3.6)
+        c.stroke()
+    return to_image(surface)
+
+
+def ball(size, spin=0.0):
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    c = cairo.Context(surface)
+    c.scale(size / 40, size / 40)
+    c.translate(20, 20)
+    c.rotate(spin)
+    p = Pen(c, "#8A2A2A")
+    p.oval(0, 0, 17, 17, "#FF6B5E", outline=0)
+    c.save()
+    p.oval_path(0, 0, 17, 17)
+    c.clip()
+    p.curve(-20, -4, 0, 9, 20, -4, 6, WHITE)
+    c.restore()
+    p.oval_path(0, 0, 17, 17)
+    c.set_source_rgb(*p.line)
+    c.set_line_width(3)
+    c.stroke()
+    c.rotate(-spin)
+    p.oval(-6, -8, 4, 2.6, WHITE, rot=-0.5, outline=0, shade=False)
+    return to_image(surface)
+
+
+def basketball(size, spin=0.0):
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    c = cairo.Context(surface)
+    c.scale(size / 40, size / 40)
+    c.translate(20, 20)
+    p = Pen(c, "#6B3214")
+    p.oval(0, 0, 17, 17, "#F58B3C", outline=0)
+    c.save()
+    p.oval_path(0, 0, 17, 17)
+    c.clip()
+    c.rotate(spin)
+    p.curve(-20, 0, 0, 0, 20, 0, 2)
+    p.curve(0, -20, 0, 0, 0, 20, 2)
+    p.curve(-13, -20, -1, 0, -13, 20, 2)
+    p.curve(13, -20, 1, 0, 13, 20, 2)
+    c.restore()
+    p.oval_path(0, 0, 17, 17)
+    c.set_source_rgb(*p.line)
+    c.set_line_width(2.8)
+    c.stroke()
+    p.oval(-6, -9, 4, 2.4, "#FFD3AE", rot=-0.5, outline=0, shade=False)
+    return to_image(surface)
+
+
+# The hoop's own 130x190 space: it hangs on the right, with the rim reaching left.
+HOOP = dict(w=130, h=190, rim_y=88, rim_left=20, rim_right=100, board=104, board_top=8, board_bottom=108)
+
+
+def hoop(scale, sway=0.0):
+    h = HOOP
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, h["w"] * scale, h["h"] * scale)
+    c = cairo.Context(surface)
+    c.scale(scale, scale)
+    p = Pen(c, "#4A5063")
+    c.rectangle(114, 58, 20, 12)
+    p.finish("#9AA3B8", 3)
+    c.rectangle(h["board"], h["board_top"], 11, h["board_bottom"] - h["board_top"])
+    p.finish("#FDFDFF", 3)
+    left, right, y = h["rim_left"], h["rim_right"], h["rim_y"]
+    # The net: crossing strands that narrow towards the bottom, and swing when scored on
+    c.set_line_width(2.2)
+    for colour, wide in (((0.55, 0.58, 0.68), 3.4), ((1, 1, 1), 1.8)):
+        c.set_source_rgb(*colour)
+        c.set_line_width(wide)
+        n = 6
+        for lean in (1, -1):
+            for i in range(n + 1):
+                j = min(max(i + lean * 2, 0), n)
+                x0 = left + 4 + (right - left - 8) * i / n
+                x1 = left + 20 + (right - left - 40) * j / n + sway * 9
+                c.move_to(x0, y)
+                c.curve_to(x0, y + 22, x1, y + 34, x1, y + 56)
+                c.stroke()
+    p.line = rgb("#8E2B1C")
+    c.move_to(left, y)
+    c.line_to(h["board"], y)
+    for wide, colour in ((9, p.line), (5, rgb("#F2603E"))):
+        c.set_line_width(wide)
+        c.set_source_rgb(*colour)
+        c.stroke_preserve()
+    c.new_path()
+    return to_image(surface)
+
+
+def heart(size):
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    c = cairo.Context(surface)
+    c.scale(size / 40, size / 40)
+    c.move_to(20, 35)
+    c.curve_to(-6, 16, 8, -2, 20, 11)
+    c.curve_to(32, -2, 46, 16, 20, 35)
+    c.close_path()
+    p = Pen(c, "#C2375A")
+    p.finish("#FF6F91", 2.6)
+    p.oval(13, 13, 3.4, 2.4, WHITE, rot=-0.6, outline=0, shade=False)
+    return to_image(surface)

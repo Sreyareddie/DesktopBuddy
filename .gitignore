@@ -1,0 +1,11 @@
+# Personal: what you've saved, seen, chosen and earned
+settings.json
+saved.json
+progress.json
+history.json
+found.json
+*.tmp
+
+# Made by the app
+sounds/
+__pycache__/
