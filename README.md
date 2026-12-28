@@ -1,35 +1,107 @@
 # Desktop Buddy
 
-Every 20 minutes a different cartoon pet has something for you: tech news, a fun fact, a game or a tiny break.
+A cartoon pet for your Linux desktop. Every 20 minutes a different one turns up with something for you: AI news, a fun fact, a riddle, a quick game or a tiny break.
 
-- Start: `python3 buddy.py`
-- When it's time, a pet's face waits at the bottom right. Click it and the pet comes over,
-  or point at it and click the × to skip this one
-- The face stays hidden while Do Not Disturb is on
-- Call a pet over now: run the same command again
-- Click the pet: another item, with a different pet (during Treats & Pats, clicking pats it)
-- Right-click the pet or bubble: settings, pause, quit
-- Click the star on a bubble to save it. Saved items, your topics and Friends are in settings
-- Or right-click the Desktop Buddy icon in the app menu for the same windows
-- Hearts (pats, treats, games, breaks) unlock outfits. Sounds are off until you switch them on
-- Play now (in settings or the app icon's right-click menu) starts any activity straight away
-- Or from a terminal, also while it's running: `python3 buddy.py --kind hoops`
+![The eleven pets: dog, cat, bunny, fox, penguin, frog, panda, red panda, hamster, owl and turtle](docs/pets.png)
 
-Fresh content comes from the internet: Hacker News, Wikipedia, Wiktionary, Open Trivia DB,
-icanhazdadjoke, two open riddle collections (nkilm/riddles-api and Hypersniper/riddles_v1), tasksource/wouldyourather, itsbrunodev/party-game-sentences, catfact.ninja,
-ScienceDaily and Spaceflight News. AI news comes from TechCrunch, The Verge, Ars Technica, OpenAI, Google,
-Hugging Face and Hacker News, and shows up most often. News refreshes about every half hour,
-"On this day" and the rest once a day. The lists in `content.py` are a backup, used once you've seen everything online or when you're offline.
+It stays out of your way. When it's time, a small pet face waits in the bottom right corner, and the pet only comes over if you click it.
 
-- `found.json`: everything collected so far
-- `history.json`: what you've already seen (delete it to start fresh)
-- `saved.json`, `progress.json`: starred items, and hearts, breaks and puzzles
-- `settings.json`: your settings and topics
+![A fox asking a riddle, a panda with a solved trivia question and an owl ready to play basketball](docs/bubbles.png)
 
-Your topics are sent to Google News to find stories.
+## What the pets bring
 
-## Working on it
+| | |
+|---|---|
+| **Read** | AI news, tech news, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
+| **Puzzles and laughs** | Riddles, trivia, jokes, would you rather, guess the emoji |
+| **Rest** | Breathing, eye break, tiny stretch, water nudge |
+| **Play** | Catch, basketball, treats and pats, hide and seek |
 
-- `buddy.py`: the app. `pets.py`: drawings. `content.py`: everything pets say, and where it comes from. `sounds.py`: sounds
-- `python3 tests/run.py`: runs all tests in under a minute (pets will pop up on your screen). Add `-v` for details
-- Needs Ubuntu with GNOME, Python 3, GTK 3, Pillow and pycairo
+## Install
+
+You need Ubuntu with the GNOME desktop. It has been tested on Ubuntu 26.04 with Python 3.14.
+
+1. Install what it needs:
+
+   ```sh
+   sudo apt install git python3-gi gir1.2-gtk-3.0 python3-pil python3-cairo
+   ```
+
+2. Download it:
+
+   ```sh
+   git clone https://github.com/Sreyareddie/DesktopBuddy.git
+   cd DesktopBuddy
+   ```
+
+3. Start it:
+
+   ```sh
+   python3 buddy.py
+   ```
+
+4. If you like it, add it to your app menu. With `--login` it also starts when you log in:
+
+   ```sh
+   python3 install.py --login
+   ```
+
+   Leave out `--login` to add only the menu icon. If you move the folder later, run this again.
+
+**To uninstall,** quit the app, run `python3 install.py --remove`, then delete the folder.
+
+## Using it
+
+| To do this | Do this |
+|---|---|
+| Call the pet over | Click the face in the corner |
+| Skip this one | Point at the face and click the × |
+| Get something else, from another pet | Click the pet |
+| Save an item for later | Click the star on its bubble |
+| Open settings, pause or quit | Right-click the pet or its bubble |
+| Start any activity now | Choose **Play now** in settings |
+| Open saved items, topics or friends | Use settings, or right-click the app menu icon |
+
+- **Presenting?** Turn on Do Not Disturb and the corner face stays hidden.
+- **Friends:** pats, treats, games and breaks earn hearts, and hearts unlock outfits.
+- **Sounds** are off until you switch them on in settings.
+- **From a terminal:** `python3 buddy.py --kind hoops` starts basketball, even if the app is already running. `python3 buddy.py --help` lists the rest.
+
+## Your data
+
+There is no account. Your settings, saved items and progress stay in files in the app's folder:
+
+| File | What it holds |
+|---|---|
+| `settings.json` | Settings and topics |
+| `saved.json` | Starred items |
+| `progress.json` | Hearts, breaks and puzzles |
+| `history.json` | What you've already seen. Delete it to start fresh |
+| `found.json` | Items downloaded so far |
+
+The app goes online to fetch new items. If you add topics, they are sent to Google News as searches.
+
+## Where the content comes from
+
+- **AI news:** TechCrunch, The Verge, Ars Technica, OpenAI, Google, Hugging Face and Hacker News
+- **Other news:** Hacker News, ScienceDaily, Spaceflight News, and Google News for your topics
+- **Facts and words:** Wikipedia, Wiktionary and catfact.ninja
+- **Puzzles and laughs:** Open Trivia DB, icanhazdadjoke, nkilm/riddles-api, Hypersniper/riddles_v1, tasksource/wouldyourather and itsbrunodev/party-game-sentences
+
+News refreshes about every half hour. When you're offline, or have seen everything, the pets use the lists built into `content.py`.
+
+## Working on the code
+
+| File | What it does |
+|---|---|
+| `buddy.py` | The app: windows, movement and games |
+| `pets.py` | Draws the pets and their outfits |
+| `content.py` | What the pets say, and where it comes from |
+| `sounds.py` | Makes the sounds |
+| `install.py` | Adds and removes the menu icon and login start |
+
+Run the tests with `python3 tests/run.py`. They take under a minute, and pets will pop up on your screen. Add `-v` for details.
+
+## License
+
+No license has been chosen yet.
