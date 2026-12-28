@@ -22,7 +22,8 @@ KINDS = {
     "ai": "AI news", "topics": "My topics", "news": "Tech news", "animal": "Animal facts", "science": "Space & science",
     "today": "On this day", "dyk": "Did you know", "word": "Word of the day", "riddle": "Riddles",
     "trivia": "Trivia", "joke": "Jokes", "rather": "Would you rather",
-    "emoji": "Guess the emoji", "breathe": "Breathing", "eyes": "Eye break",
+    "emoji": "Guess the emoji", "scramble": "Word scramble", "number": "What comes next?",
+    "odd": "Odd one out", "truth": "True or false", "breathe": "Breathing", "eyes": "Eye break",
     "stretch": "Tiny stretch", "water": "Water nudge", "catch": "Catch", "hoops": "Basketball",
     "treat": "Treats & pats", "hide": "Hide and seek",
 }
@@ -30,7 +31,7 @@ KINDS = {
 # Settings sections, with the accent colour each one uses in its bubbles
 GROUPS = {
     "Read": ("#3F73C4", ("ai", "topics", "news", "today", "dyk", "animal", "science", "word")),
-    "Puzzles & laughs": ("#A04FB5", ("riddle", "trivia", "joke", "rather", "emoji")),
+    "Puzzles & laughs": ("#A04FB5", ("riddle", "trivia", "joke", "rather", "emoji", "scramble", "number", "odd", "truth")),
     "Rest": ("#2C8763", ("breathe", "eyes", "stretch", "water")),
     "Play": ("#C2571A", ("catch", "hoops", "treat", "hide")),
 }
@@ -436,6 +437,47 @@ EMOJI += [
     ("🥚🐣🐔❓", "Which came first, the chicken or the egg?"), ("🐦🐦🪨", "Two birds with one stone"),
     ("🔥🐉🎓", "How to Train Your Dragon"), ("🐺🌙", "Howling at the moon"),
 ]
+EMOJI += [
+    ("🧜‍♀️🌊", "The Little Mermaid"), ("🐘👂🎪", "Dumbo"), ("🧛🏰", "Dracula"), ("👸🍎💤", "Snow White"),
+    ("🌹👹👸", "Beauty and the Beast"), ("🦸‍♂️🦸‍♀️👶", "The Incredibles"),
+    ("🏴‍☠️🌴🚢", "Pirates of the Caribbean"), ("👩‍🚀🌌🕳️", "Interstellar"), ("🧒🏠🎄", "Home Alone"),
+    ("🌪️👠🦁", "The Wizard of Oz"), ("🐇🕳️👧", "Alice in Wonderland"), ("🕰️🚗⚡", "Back to the Future"),
+    ("👦⚡🪄", "Harry Potter"), ("🍎📅👨‍⚕️🚫", "An apple a day keeps the doctor away"), ("🐦⏰🪱", "The early bird catches the worm"),
+    ("🐱👅❓", "Cat got your tongue?"), ("🧊🔨", "Breaking the ice"), ("🌶️🥔", "A hot potato"),
+    ("💡💭", "A bright idea"), ("🐟🚫💧", "A fish out of water"), ("👀🍎", "The apple of my eye"),
+    ("🥧☁️", "Pie in the sky"), ("🐴🎁👄", "Don't look a gift horse in the mouth"), ("🌙🚶", "Moonwalk"),
+]
+RIDDLES += [
+    ("What goes around the world but stays in a corner?", "A stamp."),
+    ("What can you catch but never throw?", "A cold."),
+    ("What goes up and down but never moves?", "A staircase."),
+    ("What has cities but no houses, and rivers but no water?", "A map."),
+    ("What has a bed but never sleeps, and a mouth but never eats?", "A river."),
+    ("What goes up when the rain comes down?", "An umbrella."),
+    ("Which five-letter word gets shorter when you add two letters?", "Short."),
+]
+TRUTH = [   # statement, is it true, why
+    ("A group of flamingos is called a flamboyance.", True, "It suits them."),
+    ("Lightning never strikes the same place twice.", False, "Tall buildings get hit many times a year."),
+    ("To a botanist, bananas are berries.", True, "Strawberries aren't, though."),
+    ("Goldfish forget everything after three seconds.", False, "They can remember things for months."),
+    ("You can see the Great Wall of China from the Moon.", False, "It's far too narrow to spot from there."),
+    ("An octopus has three hearts.", True, "Two for the gills and one for everything else."),
+    ("People only use 10% of their brain.", False, "Scans show we use all of it."),
+    ("On Venus, one full spin takes longer than a year.", True, "It spins once in 243 Earth days and circles the Sun in 225."),
+    ("Bats are blind.", False, "They can all see, and some see very well."),
+    ("Wombats do cube-shaped poos.", True, "The only animal known to."),
+    ("There were sharks before there were trees.", True, "By tens of millions of years."),
+    ("Bulls get angry when they see red.", False, "They can't see red well. It's the waving that bothers them."),
+    ("Scotland's national animal is the unicorn.", True, "It has been a Scottish symbol for centuries."),
+    ("Sound travels faster in water than in air.", True, "More than four times faster."),
+    ("Ostriches bury their heads in the sand.", False, "They lower their heads to the ground to tend their eggs."),
+    ("Wild penguins live at the North Pole.", False, "Nearly all of them live south of the equator."),
+    ("The Eiffel Tower gets taller in summer.", True, "Heat makes the iron expand by several centimetres."),
+    ("Water always boils at 100°C.", False, "High up a mountain it boils at a lower temperature."),
+    ("Chameleons mostly change colour to hide.", False, "It's mostly about mood, temperature and showing off."),
+    ("To a botanist, a tomato is a fruit.", True, "It grows from a flower and holds the seeds."),
+]
 STRETCH += [
     "Look up at the ceiling, then down at your lap. Slowly, three times.",
     "Interlace your fingers and push your palms away from you.",
@@ -768,21 +810,36 @@ def get_words():
     return out
 
 
-def get_trivia():
-    """Easy questions from Open Trivia DB, which allows one request every 5 seconds."""
-    out = []
-    for topic in (9, 17, 22, 27):            # general, nature, geography, animals
+TRIVIA_TURN = threading.Lock()
+
+
+def opentdb(topic, kind):
+    """Questions from Open Trivia DB, which allows one request every 5 seconds."""
+    with TRIVIA_TURN:
         try:
-            got = fetch_json("https://opentdb.com/api.php?amount=20&difficulty=easy"
-                             f"&type=multiple&encode=url3986&category={topic}")
+            got = fetch_json(f"https://opentdb.com/api.php?encode=url3986&category={topic}&{kind}")
         except Exception:
             got = {}
-        for q in got.get("results", []):
-            text, answer = unquote(q["question"]), unquote(q["correct_answer"])
-            options = sorted([answer] + [unquote(o) for o in q["incorrect_answers"][:2]])
+        time.sleep(6)
+    return [(unquote(q["question"]), unquote(q["correct_answer"]), [unquote(o) for o in q["incorrect_answers"]])
+            for q in got.get("results", [])]
+
+
+def get_trivia():
+    out = []
+    for topic in (9, 17, 22, 27):            # general, nature, geography, animals
+        for text, answer, wrong in opentdb(topic, "amount=20&difficulty=easy&type=multiple"):
+            options = sorted([answer] + wrong[:2])
             if nice(text, *options) and len(text) <= 160 and max(map(len, options)) <= 40:
                 out.append((text, options, options.index(answer)))
-        time.sleep(6)
+    return out
+
+
+def get_truth():
+    out = []
+    for topic in (9, 17, 22, 27):            # general, nature, geography, animals
+        out += [(text, answer == "True") for text, answer, _ in opentdb(topic, "amount=15&type=boolean")
+                if nice(text) and len(text) <= 160]
     return out
 
 
@@ -792,7 +849,8 @@ class Feeds:
     What it finds is saved, so it keeps growing and still works offline.
     """
     DAILY = {"dyk": get_dyk, "joke": get_jokes, "riddles": get_riddles, "votes": get_rather,
-             "cat": get_catfacts, "words": get_words, "trivia": get_trivia, "science": get_science}
+             "cat": get_catfacts, "words": get_words, "trivia": get_trivia, "truth": get_truth,
+             "science": get_science}
     DAILY.update({f"meet {pet}": (lambda q=q: wiki(q)) for pet, q in SPECIES.items()})
     WEEKLY = {"riddles": 500, "votes": 1000, "words": 150}      # big, slow-changing, and the least to expect
     KEEP = 1500

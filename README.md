@@ -13,7 +13,7 @@ It stays out of your way. When it's time, a small pet face waits in the bottom r
 | | |
 |---|---|
 | **Read** | AI news, tech news, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
-| **Puzzles and laughs** | Riddles, trivia, jokes, would you rather, guess the emoji |
+| **Puzzles and laughs** | Riddles, trivia, jokes, would you rather, guess the emoji, word scramble, what comes next, odd one out, true or false |
 | **Rest** | Breathing, eye break, tiny stretch, water nudge |
 | **Play** | Catch, basketball, treats and pats, hide and seek |
 
@@ -88,7 +88,7 @@ The app goes online to fetch new items. If you add topics, they are sent to Goog
 - **Facts and words:** Wikipedia, Wiktionary and catfact.ninja
 - **Puzzles and laughs:** Open Trivia DB, icanhazdadjoke, nkilm/riddles-api, Hypersniper/riddles_v1, tasksource/wouldyourather and itsbrunodev/party-game-sentences
 
-News refreshes about every half hour. When you're offline, or have seen everything, the pets use the lists built into `content.py`.
+News refreshes about every half hour. The app makes up its own number patterns, scrambles and most odd-one-out puzzles. When you're offline, or have seen everything, the pets use the lists built into `content.py`.
 
 ## Working on the code
 
@@ -97,6 +97,7 @@ News refreshes about every half hour. When you're offline, or have seen everythi
 | `buddy.py` | The app: windows, movement and games |
 | `pets.py` | Draws the pets and their outfits |
 | `content.py` | What the pets say, and where it comes from |
+| `puzzles.py` | Word scrambles, number patterns and odd one out |
 | `sounds.py` | Makes the sounds |
 | `install.py` | Adds and removes the menu icon and login start |
 

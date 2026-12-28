@@ -7,6 +7,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import content as C  # noqa: E402
 import pets as P  # noqa: E402
+import puzzles  # noqa: E402
 import sounds  # noqa: E402
 
 bad = []
@@ -30,6 +31,17 @@ with tempfile.TemporaryDirectory() as folder:
     check("every pet has a sound", len([f for f in os.listdir(folder) if f.endswith(".wav")]) == len(P.PETS))
 check("the filter drops grim and rude text", not C.nice("Ten people were killed") and not C.nice("some porn") and C.nice("A happy cat"))
 check("trivia answers point at an option", all(0 <= i < len(o) for _, o, i in C.TRIVIA))
+many = [puzzles.pattern() for _ in range(5000)]
+check("number patterns have three different answers", all(len(set(o)) == 3 and 0 <= i < 3 for _, o, i, _ in many))
+check("number patterns don't clash", all(len({p[1][p[2]] for p in many if p[0] == row}) == 1 for row in {p[0] for p in many}))
+odd = [p for _ in range(300) for part in puzzles.odd_ones() for p in part]
+check("odd one out has four different options", all(len(set(o)) == 4 and 0 <= i < 4 for _, o, i, _ in odd))
+members = [m for _, _, group in puzzles.GROUPS for m in group]
+check("nothing fits two groups", len(set(members)) == len(members))
+check("scrambled words are really scrambled", all(
+    sorted(s) == sorted(w.upper()) and s != w.upper() for w, _ in puzzles.WORDS for s in [puzzles.scramble(w).replace(" ", "")]))
+check("no puzzle is listed twice", all(len({C.key(i) for i in items}) == len(items)
+                                       for items in (C.RIDDLES, C.EMOJI, C.TRUTH, C.TRIVIA, puzzles.WORDS)))
 check("every pet has facts", all(C.ANIMAL[p] and p in C.SPECIES for p in P.PETS))
 check("every activity has a group", set(C.COLOURS) == set(C.KINDS))
 for pet in P.PETS:

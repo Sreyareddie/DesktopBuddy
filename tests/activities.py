@@ -3,7 +3,7 @@ import sys
 
 from harness import B, app, check, run, until
 
-FIRST = {"riddle": "show", "joke": "show", "emoji": "show", "trivia": "opt1", "rather": "a", "breathe": "go", "eyes": "go",
+FIRST = {"riddle": "show", "joke": "show", "emoji": "show", "trivia": "opt1", "scramble": "hint", "number": "opt1", "odd": "opt1", "truth": "opt1", "rather": "a", "breathe": "go", "eyes": "go",
          "stretch": "did", "water": "did", "catch": "throw", "hoops": "shoot", "treat": "pet", "hide": "go"}
 WAIT = {"breathe": 40, "eyes": 28, "catch": 15, "hoops": 28, "hide": 20}
 kinds = sys.argv[1:] or list(B.C.KINDS)

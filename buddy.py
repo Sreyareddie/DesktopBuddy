@@ -48,6 +48,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 import content as C  # noqa: E402
 import pets as P  # noqa: E402
+import puzzles  # noqa: E402
 import sounds  # noqa: E402
 
 SIZE = 136 * S             # how big a pet is on screen
@@ -76,6 +77,7 @@ window {{ background: transparent; }}
 .card label.head {{ font-size: {21*S}px; font-weight: 800; }}
 .card label.note {{ color: {SOFT}; font-size: {13*S}px; }}
 .card label.emoji {{ font-size: {38*S}px; }}
+.card label.big {{ font-size: {26*S}px; font-weight: 800; }}
 .card label.count {{ font-size: {40*S}px; font-weight: 800; }}
 .card label.chip {{ color: #FFFFFF; font-size: {12*S}px; font-weight: bold; border-radius: {11*S}px; padding: {3*S}px {10*S}px; }}
 .card button {{ background: #F3EFF6; border: none; border-radius: {14*S}px; padding: {7*S}px {14*S}px;
@@ -1272,8 +1274,11 @@ class Buddy(Gtk.Application):
         return (yield from self.read(kind, meaning, head=word, save=dict(kind=kind, title=word, text=meaning)))
 
     # ---- questions ---------------------------------------------------------
-    def reveal(self, kind, question, answer, button, look=None, puzzle=True):
-        ev = yield from self.read(kind, question, [("show", button)], text_class=look)
+    def reveal(self, kind, question, answer, button, look=None, puzzle=True, ask=None, hint=None):
+        buttons = [("show", button)]
+        ev = yield from self.read(kind, question, buttons + ([("hint", "Hint")] if hint else []), text_class=look, setup=ask)
+        if ev == "hint":
+            ev = yield from self.read(kind, question, buttons, text_class=look, setup=ask, note=hint)
         if ev != "show":
             return ev
         self.bubble.hide()
@@ -1299,9 +1304,29 @@ class Buddy(Gtk.Application):
         q, a = self.bag.pick(kind, C.EMOJI)
         return (yield from self.reveal(kind, q, a, "Show answer", look="emoji"))
 
+    def do_scramble(self, kind):
+        word, hint = self.bag.pick(kind, puzzles.WORDS)
+        return (yield from self.reveal(kind, puzzles.scramble(word), word.capitalize(), "Show answer", look="big",
+                                       ask="Which word is this?", hint=hint))
+
+    def do_number(self, kind):
+        row, options, right, why = self.bag.pick(kind, [puzzles.pattern() for _ in range(12)])
+        return (yield from self.quiz(kind, row + ", ?", options, right, why, look="big"))
+
+    def do_odd(self, kind):
+        _, options, right, why = self.bag.pick(kind, *puzzles.odd_ones())
+        return (yield from self.quiz(kind, "Which one doesn't belong?", options, right, why))
+
+    def do_truth(self, kind):
+        q, true, *why = self.bag.pick(kind, self.feeds.more("truth"), C.TRUTH)
+        return (yield from self.quiz(kind, q, ["True", "False"], 0 if true else 1, *why))
+
     def do_trivia(self, kind):
-        q, options, right = self.bag.pick(kind, self.feeds.more("trivia"), C.TRIVIA)
-        ev = yield from self.read(kind, q, picks=[(f"opt{i}", o) for i, o in enumerate(options)])
+        return (yield from self.quiz(kind, *self.bag.pick(kind, self.feeds.more("trivia"), C.TRIVIA)))
+
+    def quiz(self, kind, q, options, right, why=None, look=None):
+        """Ask a question with a few answers to pick from, then show which was right, and why."""
+        ev = yield from self.read(kind, q, picks=[(f"opt{i}", o) for i, o in enumerate(options)], text_class=look)
         if ev in (NEXT, BYE, "timeout"):
             return ev
         self.bubble.hide()
@@ -1312,7 +1337,7 @@ class Buddy(Gtk.Application):
         marked = [(None, f"✓  {o}" if i == right else o,
                    "right" if i == right else "wrong" if ev == f"opt{i}" else "plain")
                   for i, o in enumerate(options)]
-        return (yield from self.read(kind, q, head="Yes, you got it!" if won else "So close!",
+        return (yield from self.read(kind, why or q, head="Yes, you got it!" if won else "So close!", setup=q if why else None,
                                      picks=marked, happy=won))
 
     def do_rather(self, kind):
