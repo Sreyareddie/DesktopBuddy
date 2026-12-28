@@ -35,11 +35,11 @@ def script():
     check("hides when Do Not Disturb starts", not a.badge.get_visible())
     quiet[0] = False
     a.on_screens_changed()
-    yield 3.4
+    yield from until(lambda: not a.checking, 8)
     check("ignores a screen change that changes nothing", not restarts)
     a.screens = []
     a.on_screens_changed()
-    yield 3.4
+    yield from until(lambda: not a.checking, 8)
     check("restarts for a new screen layout", len(restarts) == 1)
     a.remind()
     yield 0.7
