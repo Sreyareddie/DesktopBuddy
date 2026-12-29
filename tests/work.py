@@ -59,10 +59,12 @@ def script():
     check("the laptop opens to read", (yield from until(lambda: a.lid == 1, 3)))
     a.dress("eyes")
     check("and shuts for a rest", (yield from until(lambda: a.lid == 0, 3)))
-    floor = a.body.get_position()[1] + a.body.get_size()[1]
-    a.draw("happy", up=40 * B.S)
-    yield 0.1
-    check("the desk stays put when the pet hops", abs(a.body.get_position()[1] + a.body.get_size()[1] - floor) <= 1)
+    places = []
+    for up in (0, 3, 20, 40):
+        a.draw("happy", up=up * B.S)
+        places.append((a.body.spot[1] + a.body.shape[1], a.body.shape[1]))
+    check("the desk stays put when the pet hops", len({bottom for bottom, _ in places}) == 1)
+    check("and the window keeps its size during a hop", len({tall for _, tall in places[1:]}) == 1)
     n = a.bubble.shown
     press(a.bubble, "Something else")
     yield from until(lambda: seen(n), 10)

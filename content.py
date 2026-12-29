@@ -19,7 +19,7 @@ from urllib.parse import quote, unquote
 
 # key -> label shown in settings
 KINDS = {
-    "ai": "AI news", "topics": "My topics", "news": "Tech news", "animal": "Animal facts", "science": "Space & science",
+    "ai": "AI news", "topics": "My topics", "news": "AI articles", "animal": "Animal facts", "science": "Space & science",
     "today": "On this day", "dyk": "Did you know", "word": "Word of the day", "riddle": "Riddles",
     "trivia": "Trivia", "joke": "Jokes", "rather": "Would you rather",
     "emoji": "Guess the emoji", "scramble": "Word scramble", "number": "What comes next?",
@@ -546,17 +546,6 @@ def in_parallel(job, items, workers=4):
 
 # Each of these returns a list of items shaped like the built-in lists above.
 
-def get_news(_=None):
-    base = "https://hacker-news.firebaseio.com/v0/"
-
-    def story(i):
-        s = fetch_json(f"{base}item/{int(i)}.json")
-        if s.get("type") == "story" and s.get("title"):
-            return (html.unescape(s["title"])[:220],
-                    web_url(s.get("url")) or f"https://news.ycombinator.com/item?id={int(i)}")
-    return in_parallel(story, fetch_json(base + "topstories.json")[:50], 8)
-
-
 def feed(url):
     """Read an RSS or Atom feed as a list of (title, link, age in days)."""
     atom = "{http://www.w3.org/2005/Atom}"
@@ -610,6 +599,58 @@ def get_ai():
     jobs = [lambda s=s: site(s) for s in AI_SITES] + [hacker_news]
     stories = [i for group in in_parallel(lambda job: job(), jobs, 4) for i in group if len(i[0]) < 200]
     return list({key(i): i for i in stories}.values())
+
+
+ARTICLE_SITES = (   # edited publications, most of them on Medium, and how many days back to look
+    ("Towards AI", "https://pub.towardsai.net/feed", 14),
+    ("Data Science Collective", "https://medium.com/feed/data-science-collective", 21),
+    ("AI Advances", "https://ai.gopubby.com/feed", 14),
+    ("Generative AI", "https://generativeai.pub/feed", 14),
+    ("AI in Plain English", "https://ai.plainenglish.io/feed", 14),
+    ("Level Up Coding", "https://levelup.gitconnected.com/feed", 14),
+    ("AIGuys", "https://medium.com/feed/aiguys", 45),
+    ("Google Cloud", "https://medium.com/feed/google-cloud", 14),
+    ("Netflix TechBlog", "https://netflixtechblog.com/feed", 45),
+    ("Pinterest Engineering", "https://medium.com/feed/pinterest-engineering", 45),
+    ("Towards Data Science", "https://towardsdatascience.com/feed/", 14),
+    ("Machine Learning Mastery", "https://machinelearningmastery.com/feed/", 21),
+    ("Sebastian Raschka", "https://magazine.sebastianraschka.com/feed", 45),
+    ("Simon Willison", "https://simonwillison.net/atom/entries/", 30),
+    ("Latent Space", "https://www.latent.space/feed", 14),
+    ("KDnuggets", "https://www.kdnuggets.com/feed", 14),
+)
+AI_TOPICS = tuple((name, re.compile(words, re.I)) for name, words in (   # the first match wins
+    ("RAG & search", r"\bRAG\b|retrieval|\bvector (?:search|database|store|db)|knowledge graph|rerank"),
+    ("Coding with AI", r"claude code|\bcodex\b|copilot|\bcursor\b|vibe.?cod|\bAI (?:coding|code)\b|coding agent"),
+    ("AI agents", r"\bagents?\b|\bagentic\b|\bMCP\b|agentops|langgraph|\bharness\b|tool.?calling"),
+    ("Prompts & context", r"\bprompt(?:s|ing)?\b|context (?:engineering|window|caching)"),
+    ("LLMs", r"\bLLMs?\b|language models?|\bGPT|ChatGPT|\bClaude\b|Gemini|Llama\b|DeepSeek|Qwen|Mistral|transformers?\b|attention\b.*\bGPU|"
+             r"fine.?tun|\bLoRA\b|\bRLHF\b|tokeni[sz]|\bAI judge|reasoning model|\bembeddings?\b|\bvLLM\b|ollama"),
+    ("Machine learning", r"machine learning|deep learning|neural|reinforcement learning|diffusion model|computer vision|gradient|"
+                         r"\bPyTorch\b|\bMLOps\b|\bSHAP\b"),
+    ("AI", r"\bA\.?I\b|\bAGI\b|\bGenAI\b|OpenAI|Anthropic|DeepMind"),
+))
+HYPE = re.compile(
+    r"make money|passive income|side hustle|\brich\b|earn(?:ed|ing)? \$|\$\d+ ?(?:/|a |per )|\bSEO\b|resume|you.?re missing|illegal to know|"
+    r"mind.?blow|insane|game.?chang|will replace you|\bfree (?:AI )?(?:tools|courses|prompts)|^\W*\d+ .*\b(?:tools|websites|prompts|books|courses)\b|"
+    r"\bcertif|\bexam\b|development company|\bvs\.? .*(?:suite|antivirus)|\[AINews\]|#\w+|changed? my life|\bstocks?\b|trading", re.I)
+
+
+def ai_topic(title):
+    """Which AI topic an article is about, or None if it isn't, or if it's hype."""
+    if HYPE.search(title):
+        return None
+    return next((name for name, words in AI_TOPICS if words.search(title)), None)
+
+
+def get_articles():
+    """In-depth articles about AI, as (title, link, "topic · publication")."""
+    def site(source):
+        name, url, days = source
+        found = [(t, u.split("?source=")[0], ai_topic(t)) for t, u, age in feed(url) if age <= days and 20 < len(t) < 180]
+        return [(t, u, f"{topic} · {name}") for t, u, topic in found if topic and nice(t)][:12]
+    articles = [i for group in in_parallel(site, ARTICLE_SITES, 4) for i in group]
+    return list({key(i): i for i in articles}.values())
 
 
 def get_topic(name):
@@ -857,7 +898,7 @@ class Feeds:
 
     def __init__(self, path=None):
         self.path, self.busy = path, False
-        self.news, self.ai, self.news_at = [], [], 0
+        self.news, self.ai, self.news_at, self.articles_at = [], [], 0, 0
         self.today, self.today_on = [], None
         self.wanted, self.by_topic, self.topics_busy = [], {}, False
         self.pool, self.got = {}, {}         # saved items, and the day each source last worked
@@ -916,11 +957,12 @@ class Feeds:
         def news():
             if time.time() - self.news_at > 1800:
                 self.news_at = time.time()
-                try:
-                    self.ai = get_ai() or self.ai
-                finally:
-                    known = {key(i) for i in self.ai}      # don't show a story twice
-                    self.news = [i for i in get_news() if key(i) not in known] or self.news
+                self.ai = get_ai() or self.ai
+
+        def articles():
+            if time.time() - self.articles_at > 2 * 3600:
+                self.articles_at = time.time()
+                self.news = get_articles() or self.news
 
         def today():
             if self.today_on != day:
@@ -954,7 +996,7 @@ class Feeds:
             def wikipedia():
                 for job in [today] + [lambda n=n: daily(n) for n in slow]:
                     attempt(job)
-            jobs = [news, wikipedia] + [lambda n=n: daily(n) for n in self.DAILY if n not in slow]
+            jobs = [news, articles, wikipedia] + [lambda n=n: daily(n) for n in self.DAILY if n not in slow]
             with ThreadPoolExecutor(4) as pool:
                 list(pool.map(attempt, jobs))
             if changed:

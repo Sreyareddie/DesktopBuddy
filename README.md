@@ -12,7 +12,7 @@ It stays out of your way. When it's time, a small pet face waits in the bottom r
 
 | | |
 |---|---|
-| **Read** | AI news, tech news, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
+| **Read** | AI news, AI articles, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
 | **Puzzles and laughs** | Riddles, trivia, jokes, would you rather, guess the emoji, word scramble, what comes next, odd one out, true or false |
 | **Rest** | Breathing, eye break, tiny stretch, water nudge |
 | **Play** | Catch, basketball, treats and pats, hide and seek |
@@ -92,11 +92,12 @@ The app goes online to fetch new items. If you add topics, they are sent to Goog
 ## Where the content comes from
 
 - **AI news:** TechCrunch, The Verge, Ars Technica, OpenAI, Google, Hugging Face and Hacker News
-- **Other news:** Hacker News, ScienceDaily, Spaceflight News, and Google News for your topics
+- **AI articles:** Medium publications such as Towards AI, Data Science Collective, AI Advances and Level Up Coding, plus Towards Data Science, Machine Learning Mastery, Sebastian Raschka, Simon Willison, Latent Space and KDnuggets. Only titles about agents, RAG, prompts, LLMs, coding with AI, machine learning or AI in general get through
+- **Other news:** ScienceDaily, Spaceflight News, and Google News for your topics
 - **Facts and words:** Wikipedia, Wiktionary and catfact.ninja
 - **Puzzles and laughs:** Open Trivia DB, icanhazdadjoke, nkilm/riddles-api, Hypersniper/riddles_v1, tasksource/wouldyourather and itsbrunodev/party-game-sentences
 
-News refreshes about every half hour. The app makes up its own number patterns, scrambles and most odd-one-out puzzles. When you're offline, or have seen everything, the pets use the lists built into `content.py`.
+News refreshes about every half hour, and articles every two hours. The app makes up its own number patterns, scrambles and most odd-one-out puzzles. When you're offline, or have seen everything, the pets use the lists built into `content.py`.
 
 ## Working on the code
 

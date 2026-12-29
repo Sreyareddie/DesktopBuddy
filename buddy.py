@@ -1197,11 +1197,12 @@ class Buddy(Gtk.Application):
             self.frames[k] = to_pixbuf(office.desk(self.pet, SIZE, self.lid, hands))
         desk = self.frames[k]
         w, h = pic.get_width(), pic.get_height()
-        both = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, w, h + up)
+        room = max(up, 40 * S) if up else 0      # the same for the whole hop: resizing every frame could flicker
+        both = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, w, h + room)
         both.fill(0)
-        pic.copy_area(0, 0, w, h, both, 0, 0)
-        x, y = (w - SIZE) // 2, h + up - foot - SIZE + round(FOOT)
-        desk.composite(both, x, y, SIZE, min(SIZE, h + up - y), x, y, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
+        pic.copy_area(0, 0, w, h, both, 0, room - up)
+        x, y = (w - SIZE) // 2, h + room - foot - SIZE + round(FOOT)
+        desk.composite(both, x, y, SIZE, min(SIZE, h + room - y), x, y, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
         return both
 
     def draw_ball(self, x, y, spin=0.0):
@@ -1287,8 +1288,8 @@ class Buddy(Gtk.Application):
             kind, self.opts.kind = self.opts.kind, None
             return kind
         on = [k for k in C.KINDS if k not in self.cfg["off"] and (k in WORK_KINDS or not self.working())]
-        # AI news and the person's own topics come up more often than the rest.
-        loved = [k for k in ("ai", "topics") if k in on and getattr(self.feeds, k) and k != self.last_kind]
+        # AI news, AI articles and the person's own topics come up more often than the rest.
+        loved = [k for k in ("ai", "news", "topics") if k in on and getattr(self.feeds, k) and k != self.last_kind]
         if loved and random.random() < 0.2 + 0.1 * len(loved):
             self.last_kind = random.choice(loved)
             return self.last_kind
@@ -1371,8 +1372,11 @@ class Buddy(Gtk.Application):
 
     def do_news(self, kind):
         if not self.feeds.news:
-            return (yield from self.read(kind, "I couldn't fetch the news. Maybe we're offline?"))
-        return (yield from self.link(kind, self.bag.pick(kind, self.feeds.news)))
+            return (yield from self.read(kind, "I couldn't fetch any articles. Maybe we're offline?"))
+        # Articles on something exact, like agents or RAG, come before ones about AI in general.
+        rest = [i for i in self.feeds.news if i[-1].startswith("AI · ")]
+        exact = [i for i in self.feeds.news if i not in rest]
+        return (yield from self.link(kind, self.bag.pick(kind, exact, rest)))
 
     def do_ai(self, kind):
         if not self.feeds.ai:

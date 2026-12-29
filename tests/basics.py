@@ -31,6 +31,11 @@ with tempfile.TemporaryDirectory() as folder:
         sounds.make(pet, os.path.join(folder, pet + ".wav"))
     check("every pet has a sound", len([f for f in os.listdir(folder) if f.endswith(".wav")]) == len(P.PETS))
 check("the filter drops grim and rude text", not C.nice("Ten people were killed") and not C.nice("some porn") and C.nice("A happy cat"))
+for title, topic in (("Document Compressor in RAG", "RAG & search"), ("How to Build an Agent as a Distributed System", "AI agents"),
+                     ("Exploring the Claude Code Harness", "Coding with AI"), ("Understanding Positional Embeddings in Modern LLMs", "LLMs"),
+                     ("Why Database Connection Pools Become the Hidden Bottleneck", None), ("Black Coffee and a List of Three", None),
+                     ("10 AI Tools to Make Money While You Sleep", None)):
+    check(f"article topic: {title}", C.ai_topic(title) == topic)
 check("trivia answers point at an option", all(0 <= i < len(o) for _, o, i in C.TRIVIA))
 many = [puzzles.pattern() for _ in range(5000)]
 check("number patterns have three different answers", all(len(set(o)) == 3 and 0 <= i < 3 for _, o, i, _ in many))
