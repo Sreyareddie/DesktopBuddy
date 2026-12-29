@@ -78,7 +78,7 @@ def script():
     a.work_switch.clicked()
     check("switching it off is saved, and visits go back to normal",
           saved("SETTINGS")["work"]["on"] is False and a.due_at - B.time.monotonic() <= 1200)
-    press(a.panel, "+")
+    press(a.library, "+")
     check("the hours can be changed", saved("SETTINGS")["work"]["from"] == 12)
 
 

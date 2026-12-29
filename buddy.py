@@ -106,10 +106,8 @@ window {{ background: transparent; }}
 .card .stepper label {{ font-size: {14*S}px; }}
 .card button.time {{ background: transparent; border-radius: {11*S}px; padding: {4*S}px {12*S}px; }}
 .card button.time:hover {{ background: #F0EAF4; }}
-.card button.time.on, .card button.tile.main {{ background: {INK}; }}
-.card button.time.on label, .card button.tile.main label {{ color: #FFFFFF; }}
-.card button.tile {{ padding: {10*S}px {8*S}px; }}
-.card button.tile.main:hover {{ background: #4A3E55; }}
+.card button.time.on {{ background: {INK}; }}
+.card button.time.on label {{ color: #FFFFFF; }}
 .card button.kind {{ background: #FFFFFF; border: {S}px solid #E3DCE9; padding: {5*S}px {6*S}px; border-radius: {12*S}px; }}
 .card button.kind:hover {{ background: #F5F1F8; }}
 .card button.kind label {{ font-size: {13*S}px; font-weight: normal; color: #8A8094; }}
@@ -121,7 +119,6 @@ window {{ background: transparent; }}
 .card button.switch label {{ font-weight: normal; }}
 .card button.star label {{ font-size: {18*S}px; }}
 .card button.star.on label {{ color: #E8A100; }}
-window.library {{ background: #FFFFFF; }}
 .library label {{ color: {INK}; font-family: "Ubuntu Sans", "Ubuntu", sans-serif; font-size: {15*S}px; }}
 .library label.head {{ font-size: {21*S}px; font-weight: 800; }}
 .library label.note {{ color: {SOFT}; font-size: {13*S}px; }}
@@ -129,6 +126,7 @@ window.library {{ background: #FFFFFF; }}
   text-shadow: none; min-height: 0; min-width: 0; }}
 .library button label {{ font-weight: bold; font-size: {14*S}px; }}
 .library button:hover {{ background: #E6DFEC; }}
+.library button.tab {{ padding: {10*S}px {8*S}px; }}
 .library button.tab.on, .library button.main {{ background: {INK}; }}
 .library button.tab.on label, .library button.main label {{ color: #FFFFFF; }}
 .library button:focus {{ box-shadow: 0 0 0 {2*S}px #8FB3EA; }}
@@ -333,43 +331,110 @@ def some(n, word):
 
 
 class Library(Gtk.Window):
-    """A regular window for saved items and topics, since those need scrolling and typing."""
+    """The app's own window. Its tabs swap what's in the middle, and everything else stays where it is.
+
+    It's a regular window, since saved items and topics need scrolling and typing.
+    """
     IDEAS = ("React", "Startups", "Cybersecurity", "Cricket", "Space", "Gaming", "Climate", "Movies")
+    size = None
 
     def __init__(self, app):
-        super().__init__(title="Desktop Buddy")
-        self.app, self.page = app, "saved"
-        styled(self, "library")
-        self.set_default_size(520 * S, 560 * S)
-        self.set_position(Gtk.WindowPosition.CENTER)
+        super().__init__(title="Desktop Buddy", decorated=False, resizable=False)
+        self.app, self.page, self.scroll = app, "settings", None
+        self.set_visual(self.get_screen().get_rgba_visual())
+        self.set_app_paintable(True)
+        self.set_keep_above(True)
         self.connect("delete-event", lambda *_: self.hide() or True)
         self.connect("key-press-event", lambda _w, e: self.hide() or True if e.keyval == Gdk.KEY_Escape else False)
 
     def open(self, page):
+        if self.size is None and page != "settings":
+            self.page = "settings"
+            self.build()                     # the fullest page decides the size of them all
         self.page = page
         self.build()
+        if not self.get_visible():
+            ax, ay, aw, ah = self.app.area
+            self.move(ax + (aw - self.size[0]) // 2, ay + (ah - self.size[1]) // 2)
         self.show_all()
         self.present_with_time(Gtk.get_current_event_time())
         if page == "topics":
             self.entry.grab_focus()
 
     def build(self):
+        app, pages = self.app, {"settings": self.settings_page, "play": self.play_page, "saved": self.saved_page,
+                                "topics": self.topics_page, "friends": self.friends_page}
+        old = (self.scroll.page, self.scroll.get_vadjustment().get_value()) if self.scroll else (None, 0)
         if self.get_child():
             self.get_child().destroy()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14 * S)
-        box.set_border_width(20 * S)
-        tabs = Gtk.Box(spacing=8 * S)
-        for page, name in (("play", "Play now"), ("saved", f"Saved ({len(self.app.saved)})"), ("topics", "My topics"), ("friends", "Friends")):
-            tabs.pack_start(make_button(name, lambda p=page: self.open(p), "tab", "on" if page == self.page else None),
-                            False, False, 0)
-        box.pack_start(tabs, False, False, 0)
-        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10 * S)
-        scroll.add(rows)
-        {"play": self.play_page, "saved": self.saved_page, "topics": self.topics_page, "friends": self.friends_page}[self.page](box, rows)
-        box.pack_start(scroll, True, True, 0)
+        box = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14 * S), "card", "library")
         self.add(box)
+
+        top, handle = Gtk.Box(spacing=10 * S), Gtk.EventBox()       # drag the window by its header
+        handle.connect("button-press-event", lambda _w, e: self.begin_move_drag(e.button, int(e.x_root), int(e.y_root), e.time))
+        handle.add(top)
+        pet = app.badge.pet or app.pet or "dog"
+        top.pack_start(Gtk.Image.new_from_pixbuf(to_pixbuf(P.face(pet, 44 * S))), False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        words.pack_start(make_label("Desktop Buddy", "head"), False, False, 0)
+        app.status = make_label(app.next_visit(), "note")
+        words.pack_start(app.status, False, False, 0)
+        top.pack_start(words, True, True, 0)
+        close = make_button("×", self.hide, "round")
+        close.set_valign(Gtk.Align.START)
+        top.pack_end(close, False, False, 0)
+        box.pack_start(handle, False, False, 0)
+
+        saved = f"Saved ({len(app.saved)})" if app.saved else "Saved"
+        tabs = Gtk.Box(spacing=8 * S, homogeneous=True)
+        for page, name in (("settings", "⚙  Settings"), ("play", "▶  Play now"), ("saved", f"★  {saved}"), ("topics", "✎  My topics"),
+                           ("friends", "♥  Friends")):
+            tabs.pack_start(make_button(name, lambda p=page: self.open(p), "tab", "on" if page == self.page else None), True, True, 0)
+        box.pack_start(tabs, False, False, 0)
+
+        self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=self.size is None)
+        self.scroll.page = self.page
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10 * S)
+        self.scroll.add(rows)
+        pages[self.page](box, rows)
+        box.pack_start(self.scroll, True, True, 0)
+
+        foot = Gtk.Box(spacing=8 * S)
+        foot.pack_start(make_button("Pause for 1 hour", app.pause), False, False, 0)
+        foot.pack_end(make_button("Quit", app.quit, "plain"), False, False, 0)
+        box.pack_start(foot, False, False, 0)
         box.show_all()
+        if self.size is None:
+            size = box.get_preferred_size()[1]
+            self.size = size.width, min(size.height, self.app.area[3])       # it scrolls on a small screen
+        box.set_size_request(*self.size)
+        if old[0] == self.page and old[1]:   # stay at the same place after a change
+            GLib.idle_add(lambda bar=self.scroll.get_vadjustment(): bar.set_value(old[1]) and False)
+
+    def settings_page(self, _box, rows):
+        rows.set_spacing(14 * S)
+        settings = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "settings")
+        for i, row in enumerate(self.app.settings_rows()):
+            settings.pack_start(styled(row, "first" if not i else None), False, False, 0)
+        rows.pack_start(settings, False, False, 0)
+        rows.pack_start(make_label("What pets bring", "title"), False, False, 0)
+        for i, (name, (_, kinds)) in enumerate(C.GROUPS.items()):
+            rows.pack_start(self.app.kind_chips(i, name, [k for k in kinds if k != "brief"]), False, False, 0)
+
+    @staticmethod
+    def list_row(name, remove):
+        row = styled(Gtk.Box(spacing=8 * S), "row")
+        row.pack_start(make_label(name), True, True, 0)
+        row.pack_end(make_button("Remove", remove), False, False, 0)
+        return row
+
+    @staticmethod
+    def in_columns(widgets, columns):
+        grid = Gtk.Grid(column_spacing=8 * S, row_spacing=8 * S, column_homogeneous=True)
+        for i, w in enumerate(widgets):
+            w.set_hexpand(True)
+            grid.attach(w, i % columns, i // columns, 1, 1)
+        return grid
 
     def play_page(self, _box, rows):
         rows.pack_start(make_label("Pick anything and a pet will come over with it.", "note"), False, False, 0)
@@ -378,10 +443,7 @@ class Library(Gtk.Window):
             chip = styled(Gtk.Label(label=name), "chip", f"g{i}")
             chip.set_halign(Gtk.Align.START)
             rows.pack_start(chip, False, False, 0)
-            grid = Gtk.Grid(column_spacing=8 * S, row_spacing=8 * S, column_homogeneous=True)
-            for n, kind in enumerate(kinds):
-                grid.attach(make_button(C.KINDS[kind], lambda k=kind: self.start(k)), n % 3, n // 3, 1, 1)
-            rows.pack_start(grid, False, False, 0)
+            rows.pack_start(self.in_columns([make_button(C.KINDS[k], lambda k=k: self.start(k)) for k in kinds], 4), False, False, 0)
 
     def start(self, kind):
         self.hide()
@@ -390,12 +452,12 @@ class Library(Gtk.Window):
     def saved_page(self, _box, rows):
         if not self.app.saved:
             rows.pack_start(make_label("Nothing saved yet. Click the ☆ on a pet's bubble to keep something here.",
-                                       "note", width=52), False, False, 0)
+                                       "note", width=80), False, False, 0)
         for item in reversed(self.app.saved):
             row = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6 * S), "row")
-            row.pack_start(make_label(item["title"], width=52), False, False, 0)
+            row.pack_start(make_label(item["title"], width=76), False, False, 0)
             if item.get("text"):
-                row.pack_start(make_label(item["text"], "note", width=58), False, False, 0)
+                row.pack_start(make_label(item["text"], "note", width=84), False, False, 0)
             line = Gtk.Box(spacing=8 * S)
             line.pack_start(make_label(f"{C.KINDS.get(item['kind'], '')} · {item['when']}", "note"), True, True, 0)
             line.pack_end(make_button("Remove", lambda i=item: (self.app.toggle_saved(i), self.build())), False, False, 0)
@@ -406,7 +468,7 @@ class Library(Gtk.Window):
 
     def topics_page(self, box, rows):
         box.pack_start(make_label("Pets will bring you news about anything you add here. "
-                                  "Topics are looked up on Google News.", "note", width=58), False, False, 0)
+                                  "Topics are looked up on Google News.", "note", width=90), False, False, 0)
         line = Gtk.Box(spacing=8 * S)
         self.entry = Gtk.Entry(placeholder_text="Add a topic, like React or cricket", max_length=40)
         self.entry.connect("activate", lambda e: self.add_topic(e.get_text()))
@@ -414,26 +476,18 @@ class Library(Gtk.Window):
         line.pack_start(make_button("Add", lambda: self.add_topic(self.entry.get_text()), "main"), False, False, 0)
         box.pack_start(line, False, False, 0)
         mine = self.app.cfg["topics"]
-        for name in mine:
-            row = styled(Gtk.Box(spacing=8 * S), "row")
-            row.pack_start(make_label(name), True, True, 0)
-            row.pack_end(make_button("Remove", lambda n=name: self.drop_topic(n)), False, False, 0)
-            rows.pack_start(row, False, False, 0)
+        if mine:
+            rows.pack_start(self.in_columns([self.list_row(n, lambda n=n: self.drop_topic(n)) for n in mine], 2), False, False, 0)
         ideas = [i for i in self.IDEAS if i.lower() not in {m.lower() for m in mine}]
         if ideas and len(mine) < 10:
-            rows.pack_start(make_label("Ideas", "note"), False, False, 0)
-            grid = Gtk.Grid(column_spacing=8 * S, row_spacing=8 * S)
-            for i, name in enumerate(ideas):
-                grid.attach(make_button("+ " + name, lambda n=name: self.add_topic(n)), i % 4, i // 4, 1, 1)
-            rows.pack_start(grid, False, False, 0)
-        learn = self.app.cfg["learn"]
+            rows.pack_start(make_label("Ideas", "title"), False, False, 0)
+            rows.pack_start(self.in_columns([make_button("+ " + n, lambda n=n: self.add_topic(n)) for n in ideas], 4), False, False, 0)
+        learn = [t["name"] for t in self.app.cfg["learn"]]
         if learn:
-            rows.pack_start(make_label("Learning: these come first in AI articles", "note"), False, False, 0)
-        for t in learn:
-            row = styled(Gtk.Box(spacing=8 * S), "row")
-            row.pack_start(make_label(t["name"]), True, True, 0)
-            row.pack_end(make_button("Remove", lambda n=t["name"]: (self.app.stop_learning(n), self.open("topics"))), False, False, 0)
-            rows.pack_start(row, False, False, 0)
+            rows.pack_start(make_label("Learning", "title"), False, False, 0)
+            rows.pack_start(make_label("These come first in AI articles.", "note"), False, False, 0)
+            rows.pack_start(self.in_columns([self.list_row(n, lambda n=n: (self.app.stop_learning(n), self.open("topics")))
+                                             for n in learn], 2), False, False, 0)
 
     def friends_page(self, box, rows):
         app, got = self.app, self.app.progress
@@ -450,16 +504,16 @@ class Library(Gtk.Window):
                                     f"{some(got.solved, 'puzzle')} solved", "note"), False, False, 0)
         top.pack_start(facts, True, True, 0)
         box.pack_start(top, False, False, 0)
-        rows.pack_start(make_label("What should pets wear?", "note"), False, False, 0)
-        grid = Gtk.Grid(column_spacing=8 * S, row_spacing=8 * S, column_homogeneous=True)
+        rows.pack_start(make_label("What should pets wear?", "title"), False, False, 0)
+        buttons = []
         choices = [("season", "Seasonal"), ("none", "Nothing")] + [(k, P.OUTFITS[k]) for k in UNLOCKS]
-        for i, (k, name) in enumerate(choices):
+        for k, name in choices:
             locked = UNLOCKS.get(k, 0) > got.hearts
             b = make_button(f"{name} · {UNLOCKS[k]} ♥" if locked else name, lambda k=k: self.dress(k),
                             "tab", "on" if k == app.cfg["outfit"] else None)
             b.set_sensitive(not locked)
-            grid.attach(b, i % 3, i // 3, 1, 1)
-        rows.pack_start(grid, False, False, 0)
+            buttons.append(b)
+        rows.pack_start(self.in_columns(buttons, 4), False, False, 0)
         rows.pack_start(make_label("Earn hearts with pats, treats, games and breaks.", "note"), False, False, 0)
 
     def dress(self, outfit):
@@ -712,7 +766,7 @@ class Buddy(Gtk.Application):
         self.feeds.learning = C.Learning(self.cfg["learn"])
         self.feeds.tools = self.cfg["tools"]
         self.pet, self.script, self.timer = None, None, 0
-        self.event, self.panel = None, None
+        self.event = None
         self.frame, self.frames = 0, {}
 
     # ---- start, schedule, settings ----------------------------------------
@@ -737,7 +791,7 @@ class Buddy(Gtk.Application):
         self.library = Library(self)
         for name, run in (("play", lambda: self.show_library("play")), ("friends", lambda: self.show_library("friends")),
                           ("saved", lambda: self.show_library("saved")), ("topics", lambda: self.show_library("topics")),
-                          ("settings", lambda: self.panel or self.show_panel()), ("quit", self.quit)):
+                          ("settings", lambda: self.show_library("settings")), ("quit", self.quit)):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", lambda _a, _p, run=run: run())
             self.add_action(action)
@@ -878,7 +932,7 @@ class Buddy(Gtk.Application):
 
     def look_out(self):
         """Every half minute: is there a brief or big news to show in the corner?"""
-        if self.script or self.panel or self.quiet() or time.monotonic() < self.paused_until:
+        if self.script or self.library.get_visible() or self.quiet() or time.monotonic() < self.paused_until:
             return
         tag = self.news_tag()
         if tag and tag != self.badge.tag:
@@ -911,8 +965,7 @@ class Buddy(Gtk.Application):
 
     def play(self, kind):
         """Start an activity right now, whatever is going on."""
-        if self.panel:
-            self.show_panel()                # that closes it
+        self.library.hide()
         self.pausing = False
         self.opts.kind = kind
         if self.script is None:
@@ -1033,8 +1086,6 @@ class Buddy(Gtk.Application):
         self.feeds.refresh_topics()
 
     def show_library(self, page):
-        if self.panel:
-            self.show_panel()                # that closes it
         self.library.open(page)
 
     def send(self, event):
@@ -1241,61 +1292,22 @@ class Buddy(Gtk.Application):
         show()
         return box
 
+    def pause(self):
+        self.library.hide()
+        if self.script is None:
+            self.badge.vanish()
+            self.schedule(60)
+            self.paused_until = time.monotonic() + 3600
+        else:
+            self.pausing = True
+            self.send(BYE)
+
     def show_panel(self):
-        if self.panel:
-            self.panel.destroy()
-            self.panel = None
-            return
-        w = self.panel = Popup()
-        box = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14 * S), "card", "panel")
-
-        top = Gtk.Box(spacing=10 * S)
-        pet = self.badge.pet or self.pet or "dog"
-        top.pack_start(Gtk.Image.new_from_pixbuf(to_pixbuf(P.face(pet, 44 * S))), False, False, 0)
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        words.pack_start(make_label("Desktop Buddy", "head"), False, False, 0)
-        self.status = make_label(self.next_visit(), "note")
-        words.pack_start(self.status, False, False, 0)
-        top.pack_start(words, True, True, 0)
-        close = make_button("×", self.show_panel, "round")
-        close.set_valign(Gtk.Align.START)
-        top.pack_end(close, False, False, 0)
-        box.pack_start(top, False, False, 0)
-
-        saved = f"Saved ({len(self.saved)})" if self.saved else "Saved"
-        row = Gtk.Box(spacing=8 * S, homogeneous=True)
-        for words, page in (("▶  Play now", "play"), (f"★  {saved}", "saved"), ("✎  My topics", "topics"), ("♥  Friends", "friends")):
-            row.pack_start(make_button(words, lambda p=page: self.show_library(p), "tile", "main" if page == "play" else None),
-                           True, True, 0)
-        box.pack_start(row, False, False, 0)
-
-        rows = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "settings")
-        for i, row in enumerate(self.settings_rows()):
-            rows.pack_start(styled(row, "first" if not i else None), False, False, 0)
-        box.pack_start(rows, False, False, 0)
-
-        box.pack_start(make_label("What pets bring", "title"), False, False, 0)
-        for i, (name, (_, kinds)) in enumerate(C.GROUPS.items()):
-            box.pack_start(self.kind_chips(i, name, [k for k in kinds if k != "brief"]), False, False, 0)
-
-        def pause():
-            self.show_panel()
-            if self.script is None:
-                self.badge.vanish()
-                self.schedule(60)
-                self.paused_until = time.monotonic() + 3600
-            else:
-                self.pausing = True
-                self.send(BYE)
-        row = Gtk.Box(spacing=8 * S)
-        row.pack_start(make_button("Pause for 1 hour", pause), False, False, 0)
-        row.pack_end(make_button("Quit", self.quit, "plain"), False, False, 0)
-        box.pack_start(row, False, False, 0)
-        w.add(box)
-        w.show_all()
-        size = w.get_preferred_size()[1]
-        ax, ay, aw, ah = self.area
-        w.move(ax + (aw - size.width) // 2, ay + (ah - size.height) // 2)
+        """Open the settings, or close them if they're open."""
+        if self.library.get_visible() and self.library.page == "settings":
+            self.library.hide()
+        else:
+            self.library.open("settings")
 
     pausing = last = False
     last_kind = None
@@ -2065,36 +2077,61 @@ class Buddy(Gtk.Application):
             elif ev != "bubble":
                 return ev
 
+    SIDES = {"bottom": None, "left": GdkPixbuf.PixbufRotation.CLOCKWISE, "right": GdkPixbuf.PixbufRotation.COUNTERCLOCKWISE,
+             "top": GdkPixbuf.PixbufRotation.UPSIDEDOWN}
+    HIDING = ((1.3, 0.6), (1.0, 0.5), (0.75, 0.42))      # each catch makes it harder: seconds in sight, and how much shows
+    PEEKS = 12
+
+    def peek(self, side, at, depth, pose="sit"):
+        """Show the pet leaning in from one side of the screen, its head pointing inwards."""
+        ax, ay, aw, _ = self.area
+        pic = self.picture(pose)
+        w, h = pic.get_width(), min(pic.get_height(), max(S, round(depth)))
+        pic = pic.new_subpixbuf(0, 0, w, h)
+        if self.SIDES[side] is not None:
+            pic = pic.rotate_simple(self.SIDES[side])
+        self.body.paint(pic, *{"bottom": (at - w / 2, self.floor - h), "top": (at - w / 2, ay),
+                               "left": (ax, at - w / 2), "right": (ax + aw - h, at - w / 2)}[side])
+
     def do_hide(self, kind):
-        ev = yield from self.read(kind, "Hide and seek? I'll peek out from the bottom of the screen. Click me when you spot me!",
-                                  [("go", "Go hide")])
+        goal = len(self.HIDING)
+        ev = yield from self.read(kind, f"I'll peek in from any side of the screen, and I get faster every time. Catch me {goal} times!",
+                                  [("go", "Go hide")], head="Hide and seek?")
         if ev != "go":
             return ev
         self.bubble.hide()
         yield from self.walk(self.edge(), 420)
-        ax, _, aw, _ = self.area
-        self.event, start, found = None, time.monotonic(), False
-        while not found and time.monotonic() - start < 40:
-            self.x = ax + random.uniform(0.08, 0.92) * aw
-            for i in range(75):
-                rise = min(1, i / 8, (74 - i) / 8)
-                pic = self.picture("sit")
-                h = max(S, round(SIZE * 0.62 * rise))
-                self.body.paint(pic.new_subpixbuf(0, 0, pic.get_width(), h), self.x - SIZE / 2, self.floor - h)
-                if self.event == "pet":
-                    found = True
-                    break
+        self.body.clear()
+        ax, ay, aw, ah = self.area
+        start, caught, side = time.monotonic(), 0, None
+        for _ in range(self.PEEKS):
+            wait = time.monotonic() + random.uniform(0.3, 1.1)
+            while time.monotonic() < wait:
                 yield
-            else:
-                self.body.clear()
-                for _ in range(random.randint(15, 45)):
+            side = random.choice([i for i in self.SIDES if i != side])
+            low, room = (ax, aw) if side in ("top", "bottom") else (ay, ah)
+            at = low + random.uniform(SIZE / 2, room - SIZE / 2)
+            stay, shows = self.HIDING[caught]
+            self.event, came = None, time.monotonic()
+            while (t := time.monotonic() - came) < stay and self.event != "pet":
+                self.peek(side, at, SIZE * shows * min(1, t / 0.1, (stay - t) / 0.1))
+                yield
+            if self.event == "pet":
+                self.event, caught, came = None, caught + 1, time.monotonic()
+                while time.monotonic() - came < 0.5:         # a happy face, so you know you got it
+                    self.peek(side, at, SIZE * 0.62, "happy")
                     yield
+            self.body.clear()
+            if caught == goal:
+                break
         took = time.monotonic() - start
-        if found:
-            self.earn(hearts=2)
+        if caught:
+            self.earn(hearts=caught)
+        self.x = ax + aw * random.uniform(0.3, 0.7)
         yield from self.hop(2)
-        head = "You found me!" if found else "I win!"
-        text = f"It only took you {took:.0f} seconds." if found else "I'm a very good hider."
+        head = "You caught me!" if caught == goal else "So close!" if caught == goal - 1 else "I win!"
+        text = (f"All {goal} times, in {took:.0f} seconds. Sharp eyes!" if caught == goal
+                else f"You caught me {some(caught, 'time')} out of {goal}." if caught else "I'm a very good hider.")
         return (yield from self.read(kind, text, head=head, happy=True))
 
 

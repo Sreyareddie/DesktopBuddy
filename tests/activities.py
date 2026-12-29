@@ -8,6 +8,7 @@ FIRST = {"riddle": "show", "joke": "show", "emoji": "show", "trivia": "opt1", "s
 WAIT = {"breathe": 40, "eyes": 28, "catch": 15, "hoops": 28, "hide": 20}
 kinds = sys.argv[1:] or list(B.C.KINDS)
 a = app(kinds[0])
+sides = []
 
 
 def script():
@@ -27,8 +28,18 @@ def script():
             before = a.bubble.shown
             a.send(FIRST[kind])
             if kind == "hide":
-                yield from until(lambda: a.body.get_visible() and a.body.shape and a.body.shape[1] < B.SIZE * 0.6, 12)
-                a.send("pet")
+                ax, ay, aw, ah = a.area
+                yield from until(lambda: a.bubble.shown == before and not a.bubble.get_visible() and not a.body.get_visible(), 8)
+                end = B.time.monotonic() + 32
+                while a.bubble.shown == before and B.time.monotonic() < end:
+                    if a.body.get_visible() and a.body.shape and min(a.body.shape) < B.SIZE * 0.7:     # peeking, not hopping
+                        (x, y), (w, h) = a.body.spot, a.body.shape
+                        sides.append([n for n, ok in (("left", x == ax), ("right", x + w == ax + aw), ("top", y == ay),
+                                                      ("bottom", y + h == a.floor)) if ok])
+                        a.send("pet")
+                    yield 0.1
+                check("hide: always against a side of the screen", len(sides) >= 3 and all(sides))
+                check("hide: three catches win", a.bubble.head.get_text() == "You caught me!")
             done = yield from until(lambda: a.bubble.shown > before + (kind in ("breathe", "eyes")) and a.bubble.get_visible(),
                                     WAIT.get(kind, 8))
             check(f"{kind}: carries on after the click", done)
