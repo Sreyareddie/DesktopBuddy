@@ -62,11 +62,18 @@ You need Ubuntu with the GNOME desktop. It has been tested on Ubuntu 26.04 with 
 | Start any activity now | Choose **Play now** in settings |
 | Open saved items, topics or friends | Use settings, or right-click the app menu icon |
 
-- **Work mode** keeps pets out of the way on weekdays, during hours you choose in settings. They come once an hour at most, bring only news, facts and rest breaks, and leave after two. Puzzles and games come back after work, and **Play now** always works. At work, pets wear a tie and bring a laptop and something of their own. They loosen up in the last hour, and skip the tie on Fridays.
 - **Presenting?** Turn on Do Not Disturb and the corner face stays hidden.
 - **Friends:** pats, treats, games and breaks earn hearts, and hearts unlock outfits.
 - **Sounds** are off until you switch them on in settings.
 - **From a terminal:** `python3 buddy.py --kind hoops` starts basketball, even if the app is already running. `python3 buddy.py --help` lists the rest.
+
+## Work mode
+
+Work mode keeps pets out of the way on weekdays, during hours you choose. It's off until you switch it on in settings. Pets then come once an hour at most, bring only news, facts and rest breaks, and leave after two. Puzzles and games come back after work, and **Play now** always works.
+
+![The pets in ties, some with glasses, at their laptops, each with something of its own, and the dog arriving with a briefcase](docs/work.png)
+
+At work, pets wear a tie and bring a laptop and something of their own. They loosen up in the last hour, and skip the tie on Fridays.
 
 ## Your data
 
