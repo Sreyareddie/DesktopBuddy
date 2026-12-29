@@ -25,7 +25,8 @@ class Feeds(B.C.Feeds):
     def __init__(self, path=None):
         super().__init__(path)
         story = [(f"Pretend story {i}", f"https://example.com/{i}") for i in range(5)]
-        self.news, self.ai = story, story
+        self.news = story
+        self.ai = [B.C.Story(t, u, "Example", time.time() - 3600) for t, u in story]
         self.today = [("1969: People landed on the Moon", "https://example.com/moon")]
         self.pool = {"dyk": ["Something surprising is true."], "science": story, "votes": [("Fly", "Swim", 60)]}
 
@@ -43,6 +44,7 @@ def app(kind=None, pet="fox"):
     a = B.Buddy(argparse.Namespace(kind=kind, pet=pet))
     a.set_application_id(f"local.desktopbuddy.test{os.getpid()}")
     a.quiet = lambda: False
+    a.news_tag = lambda: None                # no brief or alert, except in the test about them
     return a
 
 

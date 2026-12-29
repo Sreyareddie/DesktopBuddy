@@ -15,11 +15,12 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
+from typing import NamedTuple
 from urllib.parse import quote, unquote
 
 # key -> label shown in settings
 KINDS = {
-    "ai": "AI news", "topics": "My topics", "news": "AI articles", "animal": "Animal facts", "science": "Space & science",
+    "ai": "AI news", "brief": "AI brief", "topics": "My topics", "news": "AI articles", "animal": "Animal facts", "science": "Space & science",
     "today": "On this day", "dyk": "Did you know", "word": "Word of the day", "riddle": "Riddles",
     "trivia": "Trivia", "joke": "Jokes", "rather": "Would you rather",
     "emoji": "Guess the emoji", "scramble": "Word scramble", "number": "What comes next?",
@@ -30,7 +31,7 @@ KINDS = {
 
 # Settings sections, with the accent colour each one uses in its bubbles
 GROUPS = {
-    "Read": ("#3F73C4", ("ai", "topics", "news", "today", "dyk", "animal", "science", "word")),
+    "Read": ("#3F73C4", ("ai", "brief", "topics", "news", "today", "dyk", "animal", "science", "word")),
     "Puzzles & laughs": ("#A04FB5", ("riddle", "trivia", "joke", "rather", "emoji", "scramble", "number", "odd", "truth")),
     "Rest": ("#2C8763", ("breathe", "eyes", "stretch", "water")),
     "Play": ("#C2571A", ("catch", "hoops", "treat", "hide")),
@@ -573,32 +574,138 @@ ABOUT_AI = re.compile(
     r"\bA\.?I\b|\bAIs\b|\bAGI\b|\bLLMs?\b|\bGPT|ChatGPT|OpenAI|Anthropic|Claude|Gemini|DeepMind|Copilot|Llama|"
     r"Mistral|DeepSeek|Qwen|Grok|\bxAI\b|Nvidia|Hugging ?Face|chatbot|neural|machine learning|deep learning|"
     r"language model|\bagentic\b|\bAI-", re.I)
-AI_SITES = (   # feed, how many days back, whether everything in it is about AI
-    ("https://techcrunch.com/category/artificial-intelligence/feed/", 5, False),
-    ("https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", 7, False),
-    ("https://arstechnica.com/ai/feed/", 7, False),
-    ("https://openai.com/news/rss.xml", 10, True),
-    ("https://blog.google/technology/ai/rss/", 10, True),
-    ("https://huggingface.co/blog/feed.xml", 10, True),
+AI_SITES = (   # name, feed, how many days back, which titles to keep (None for all), and whether it's an AI lab's own
+    # Anthropic has no feed of its own, so this one is made by volunteers from its news page.
+    ("Anthropic", "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml", 10, None, True),
+    ("OpenAI", "https://openai.com/news/rss.xml", 10, None, True),
+    ("Google DeepMind", "https://deepmind.google/blog/rss.xml", 10, None, True),
+    ("Google", "https://blog.google/technology/ai/rss/", 10, None, True),
+    ("Mistral", "https://mistral.ai/rss.xml", 10, None, True),
+    ("Meta", "https://engineering.fb.com/category/ai-research/feed/", 14, None, True),
+    ("Hugging Face", "https://huggingface.co/blog/feed.xml", 7, None, False),
+    ("AWS", "https://aws.amazon.com/about-aws/whats-new/recent/feed/", 7, re.compile(r"Bedrock|AgentCore|\bAI\b"), False),
+    ("TechCrunch", "https://techcrunch.com/category/artificial-intelligence/feed/", 5, ABOUT_AI, False),
+    ("The Verge", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", 7, ABOUT_AI, False),
+    ("Ars Technica", "https://arstechnica.com/ai/feed/", 7, ABOUT_AI, False),
+    ("MIT Technology Review", "https://www.technologyreview.com/topic/artificial-intelligence/feed", 7, ABOUT_AI, False),
+    ("Wired", "https://www.wired.com/feed/tag/ai/latest/rss", 5, ABOUT_AI, False),
+    ("The Guardian", "https://www.theguardian.com/technology/artificialintelligenceai/rss", 4, ABOUT_AI, False),
 )
+HACKER_NEWS = "Hacker News"
+LABS = {name for name, *_, lab in AI_SITES if lab}
+NOT_NEWS = re.compile(r"podcast|\| (?:Letters?|Episode|Ep) ?|\bdeals?\b|coupon|promo code", re.I)
+# A lab's own title about a new model: "Introducing Claude Opus 5.6", or "Gemini 4 Argon: Built to ..."
+MODEL = (r"\b(?:Claude(?: [A-Z][a-z]+)?|GPT|Gemini(?: [A-Z][a-z]+)?|Gemma|Llama|Mistral(?: [A-Z][a-z]+)?|Grok|DeepSeek|Qwen)[ -]?"
+         r"[Vv]?\d[\d.]*\w?")
+LAUNCH = re.compile(rf"\b(?:introducing|announcing|meet|launch\w*|releas\w+|unveil\w*)\b.*{MODEL}|{MODEL}.*\bnow available|"
+                    rf"^{MODEL}(?: [A-Z][\w.]*){{0,2}}(?:[:.]|$)", re.I)
+COMMON = set("about after again against also amid amazon another been before being best biggest build built could does down every from "
+             "gets have help helps here how into its just like made make makes making more most much need needs never next over says "
+             "should some than that their them then there these they thing things this those through using want wants week what when "
+             "where which while will with without work world would year years your model models agent agents tool tools intelligence "
+             "artificial tech company companies introducing announcing launches launch new first the and for are was you not but can "
+             "now all why who has had his her out off one two".split())
+# Names that turn up in so many headlines that sharing one says little
+NAMES = {"anthr", "claud", "opena", "chatg", "gpt", "googl", "gemin", "deepm", "mistr", "micro", "nvidi", "deeps", "amazo", "apple", "llm", "llms"}
+
+
+class Story(NamedTuple):
+    """One piece of news. Its first field is the title, like every other item."""
+    title: str
+    link: str
+    by: str              # who it's from
+    at: float            # when it came out
+    sites: int = 1       # how many places cover it
+    points: int = 0      # on Hacker News
+    major: bool = False
+    titles: tuple = ()   # every headline for it
+
+    def age(self):
+        return (time.time() - self.at) / 86400
+
+    def note(self):
+        days = (date.today() - date.fromtimestamp(self.at)).days
+        when = "today" if days < 1 else "yesterday" if days == 1 else f"{days} days ago"
+        return f"{self.by} · {when}" + (f" · {self.sites} sources" if self.sites > 1 else "")
+
+    def rank(self):
+        """Smaller is better: today's before older ones, and within a day the biggest first."""
+        age = self.age()
+        reports = self.sites - (self.points > 0)          # Hacker News links to things, so its points count instead
+        return (0 if age < 1 else 1 if age < 3 else 2, -(reports + min(self.points / 600, 2) + 3 * self.major), age)
+
+
+def gist(title):
+    """The words that say what a headline is about, cut short so "exports" and "export" match."""
+    return {w[:5] for w in re.findall(r"[a-z0-9][a-z0-9.]*[a-z0-9]", title.lower())
+            if w not in COMMON and (len(w) > 3 or re.search(r"\d", w) or w in ("law", "war", "eu", "uk"))} - NAMES
+
+
+def same_story(a, b):
+    both = len(a & b)
+    return both >= 2 and both / max(1, min(len(a), len(b))) >= (0.6 if both == 2 else 0.45)
+
+
+def merge(found):
+    """Join headlines about the same thing from different places into one story, and sort them, best first."""
+    groups = []
+    for s in sorted(found, key=lambda s: (s.by not in LABS, s.by == HACKER_NEWS, s.at)):      # a lab's own words lead
+        words = gist(s.title)
+        group = next((g for g in groups if any(s.link == i.link or same_story(words, w) and abs(s.at - i.at) < 4 * 86400
+                                               for i, w in g)), None)
+        if group:
+            group.append((s, words))
+        else:
+            groups.append([(s, words)])
+    out = []
+    for g in groups:
+        lead, sites, points = g[0][0], len({i.by for i, _ in g}), max(i.points for i, _ in g)
+        major = lead.by in LABS and bool(LAUNCH.search(lead.title)) or sites >= 4
+        out.append(lead._replace(sites=sites, points=points, major=major, titles=tuple(dict.fromkeys(i.title for i, _ in g))))
+    return sorted(out, key=Story.rank)
 
 
 def get_ai():
-    """AI headlines from news sites, the labs' own blogs and popular Hacker News stories."""
-    def site(source):
-        url, days, all_ai = source
-        return [(t, u) for t, u, age in feed(url) if age <= days and (all_ai or ABOUT_AI.search(t))][:12]
+    """AI news from the labs, news sites and Hacker News, best first."""
+    now = time.time()
 
-    def hacker_news():
-        since = int(time.time()) - 4 * 86400
-        got = fetch_json("https://hn.algolia.com/api/v1/search_by_date?tags=story&query=AI&hitsPerPage=60"
-                         f"&numericFilters=points%3E60,created_at_i%3E{since}")
-        return [(html.unescape(h["title"]), web_url(h.get("url")) or
-                 f"https://news.ycombinator.com/item?id={int(h['objectID'])}")
+    def site(source):
+        name, url, days, keep, _ = source
+        return [Story(t, u, name, now - max(age, 0) * 86400) for t, u, age in feed(url)
+                if age <= days and len(t) < 200 and (keep is None or keep.search(t)) and not NOT_NEWS.search(t)][:15]
+
+    def hacker_news(words):
+        got = fetch_json(f"https://hn.algolia.com/api/v1/search_by_date?tags=story&query={words}&hitsPerPage=60"
+                         f"&numericFilters=points%3E60,created_at_i%3E{int(now) - 4 * 86400}")
+        return [Story(html.unescape(h["title"]), web_url(h.get("url")) or f"https://news.ycombinator.com/item?id={int(h['objectID'])}",
+                      HACKER_NEWS, h["created_at_i"], points=int(h["points"]))
                 for h in got["hits"] if ABOUT_AI.search(h["title"])]
-    jobs = [lambda s=s: site(s) for s in AI_SITES] + [hacker_news]
-    stories = [i for group in in_parallel(lambda job: job(), jobs, 4) for i in group if len(i[0]) < 200]
-    return list({key(i): i for i in stories}.values())
+    jobs = [lambda s=s: site(s) for s in AI_SITES] + [lambda w=w: hacker_news(w) for w in ("AI", "Claude", "OpenAI", "LLM")]
+    found = [i for group in in_parallel(lambda job: job(), jobs, 6) for i in group]
+    return merge({(i.by, key(i)): i for i in found}.values())
+
+
+def get_releases(tools):
+    """The newest finished version of each GitHub project, if it's from the last ten days."""
+    def newest(tool):
+        repo, out = tool["repo"], []
+        for title, link, age in feed(f"https://github.com/{repo}/releases.atom"):
+            package, _, version = title.rpartition("==")
+            number = re.fullmatch(r"v?(\d+(?:\.\d+)+)", version.strip())
+            if number and package in ("", repo.split("/")[1]) and age <= 10:
+                out.append(([int(n) for n in number[1].split(".")], link, time.time() - age * 86400))
+        if out:
+            number, link, at = max(out)
+            return Story(f"{tool['name']} {'.'.join(map(str, number))} is out", link, "GitHub", at)
+        return None
+    return in_parallel(newest, tools)
+
+
+def tidy_tools(saved):
+    """GitHub projects to follow, [{"name", "repo"}], from the settings file, without anything unusable."""
+    return [{"name": str(t.get("name") or t["repo"].split("/")[1])[:30], "repo": t["repo"]}
+            for t in (saved if isinstance(saved, list) else [])
+            if isinstance(t, dict) and re.fullmatch(r"[\w.-]+/[\w.-]+", str(t.get("repo", "")))][:10]
 
 
 ARTICLE_SITES = (   # edited publications, most of them on Medium, and how many days back to look
@@ -967,6 +1074,7 @@ class Feeds:
     def __init__(self, path=None):
         self.path, self.busy = path, False
         self.news, self.ai, self.news_at, self.articles_at = [], [], 0, 0
+        self.tools, self.releases = [], []
         self.today, self.today_on = [], None
         self.wanted, self.by_topic, self.topics_busy = [], {}, False
         self.learning = Learning()
@@ -1027,6 +1135,7 @@ class Feeds:
             if time.time() - self.news_at > 1800:
                 self.news_at = time.time()
                 self.ai = get_ai() or self.ai
+                self.releases = get_releases(self.tools) if self.tools else []
 
         def articles():
             if time.time() - self.articles_at > 2 * 3600:
@@ -1102,6 +1211,16 @@ class Bag:
     Fresh online items come first, then fresh backup ones. Nothing repeats
     until both run out, and then the older half comes back first.
     """
+
+    def seen(self, name, text):
+        return key(text) in self.used.get(name, ())
+
+    def note(self, name, *texts):
+        """Remember these as used, without picking them."""
+        used = self.used.setdefault(name, [])
+        used += [key(t) for t in texts if key(t) not in used]
+        del used[:-1000]
+        self.save()
 
     def __init__(self, path=None):
         self.path, self.used = path, {}

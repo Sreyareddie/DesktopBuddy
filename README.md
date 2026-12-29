@@ -12,7 +12,7 @@ It stays out of your way. When it's time, a small pet face waits in the bottom r
 
 | | |
 |---|---|
-| **Read** | AI news, AI articles, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
+| **Read** | AI news, a daily AI brief, AI articles, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
 | **Puzzles and laughs** | Riddles, trivia, jokes, would you rather, guess the emoji, word scramble, what comes next, odd one out, true or false |
 | **Rest** | Breathing, eye break, tiny stretch, water nudge |
 | **Play** | Catch, basketball, treats and pats, hide and seek |
@@ -75,6 +75,18 @@ Work mode keeps pets out of the way on weekdays, during hours you choose. It's o
 
 At work, pets wear a tie and bring a laptop and something of their own. They loosen up in the last hour, and skip the tie on Fridays.
 
+## Keeping up with AI
+
+- **AI news** starts with today's biggest stories. Reports of the same story are joined, and the more places cover it, the higher it goes.
+- **AI brief:** on weekdays, the corner face says "Your AI brief" at an hour you choose in settings (9 am to begin with). Click it for the top five stories, and click a story to read it.
+- **Big news alerts:** when an AI lab launches a new model, or at least four places cover the same story, the face says "Big AI news". That happens twice a day at most, and you can switch it off in settings.
+
+Both wait while you're on Do Not Disturb. To also see new versions of your tools in the brief, add their GitHub projects to `settings.json` while the app is closed:
+
+```json
+"tools": [{"name": "Django", "repo": "django/django"}]
+```
+
 ## Learning topics
 
 Learning something? Add it to `settings.json` while the app is closed, and AI articles will start with it:
@@ -97,7 +109,7 @@ There is no account. Your settings, saved items and progress stay in files in th
 
 | File | What it holds |
 |---|---|
-| `settings.json` | Settings, topics and learning topics |
+| `settings.json` | Settings, topics, learning topics and tools |
 | `saved.json` | Starred items |
 | `progress.json` | Hearts, breaks and puzzles |
 | `history.json` | What you've already seen. Delete it to start fresh |
@@ -107,7 +119,7 @@ The app goes online to fetch new items. If you add topics, they are sent to Goog
 
 ## Where the content comes from
 
-- **AI news:** TechCrunch, The Verge, Ars Technica, OpenAI, Google, Hugging Face and Hacker News
+- **AI news:** OpenAI, Google, Google DeepMind, Mistral, Meta, Hugging Face, AWS, TechCrunch, The Verge, Ars Technica, MIT Technology Review, Wired, The Guardian and Hacker News. Anthropic has no feed, so its news comes through [one kept by volunteers](https://github.com/Olshansk/rss-feeds)
 - **AI articles:** Medium publications such as Towards AI, Data Science Collective, AI Advances and Level Up Coding, plus Towards Data Science, Machine Learning Mastery, Sebastian Raschka, Simon Willison, Latent Space and KDnuggets. Only titles about agents, RAG, prompts, LLMs, coding with AI, machine learning or AI in general get through
 - **Learning topics:** also engineering blogs such as LangChain, GitHub, Hugging Face, AWS, Martin Fowler, ByteByteGo, InfoQ and Google Testing, plus the Medium topic pages you choose
 - **Other news:** ScienceDaily, Spaceflight News, and Google News for your topics

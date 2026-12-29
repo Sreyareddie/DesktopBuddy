@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -36,6 +37,15 @@ for title, topic in (("Document Compressor in RAG", "RAG & search"), ("How to Bu
                      ("Why Database Connection Pools Become the Hidden Bottleneck", None), ("Black Coffee and a List of Three", None),
                      ("10 AI Tools to Make Money While You Sleep", None)):
     check(f"article topic: {title}", C.ai_topic(title) == topic)
+now = time.time()
+news = C.merge([C.Story(t, f"https://example.com/{i}", by, now - h * 3600, points=p) for i, (t, by, h, p) in enumerate((
+    ("Anthropic releases Opus 9.9, its strongest yet", "The Verge", 2, 0), ("Introducing Claude Opus 9.9", "Anthropic", 5, 0),
+    ("Senate passes data centre bill", "Wired", 1, 0), ("Why I stopped using Claude", C.HACKER_NEWS, 3, 2500),
+    ("Bank uses Claude to improve service", "Anthropic", 1, 0), ("Old chips found in a museum", "Wired", 60, 0)))])
+check("reports of the same story become one, led by the lab", news[0].title == "Introducing Claude Opus 9.9" and news[0].sites == 2)
+check("only the launch is big news", [s.major for s in news] == [True] + [False] * 4)
+check("older news comes last", news[-1].title.startswith("Old chips"))
+check("unusable tools are dropped", C.tidy_tools([{"repo": "a/b"}, {"repo": "../../x/y"}, {"repo": "a"}, 3]) == [{"name": "b", "repo": "a/b"}])
 learn = C.Learning(C.Learning.tidy([
     {"name": "Baking", "words": ["sourdough", "oven + bread"], "tags": ["baking", "../bad"]}, {"name": "Chess"}, {"words": ["x"]}, "junk"]))
 check("unusable learning topics are dropped", learn.names == ["Baking", "Chess"] and learn.tags == ["baking"])

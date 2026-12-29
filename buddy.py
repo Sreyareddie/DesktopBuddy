@@ -87,6 +87,9 @@ window {{ background: transparent; }}
   box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; min-height: 0; min-width: 0; outline: none;
   transition: background 120ms; }}
 .card button label {{ font-weight: bold; font-size: {14*S}px; }}
+.card button label.note {{ font-weight: normal; font-size: {12*S}px; }}
+.tag {{ background: {INK}; color: #FFFFFF; font-family: "Ubuntu Sans", "Ubuntu", sans-serif; font-size: {13*S}px; font-weight: bold;
+  border-radius: {13*S}px; padding: {5*S}px {12*S}px; margin-right: {4*S}px; }}
 .card button:hover {{ background: #E6DFEC; }}
 .card button:active {{ background: #D9CFE1; }}
 .card button.round {{ padding: 0; border-radius: {12*S}px; min-width: {24*S}px; min-height: {24*S}px; background: transparent; }}
@@ -513,7 +516,14 @@ class Bubble(Popup):
             track.pack_start(self.bar, False, False, 0)
             box.pack_start(track, False, False, 0)
         for key, words, *look in picks:       # full-width answers
-            b = make_button(words, lambda k=key: self.on_event(k), "pick", *(look or [group]), left=True)
+            title, _, small = words.partition("\n")
+            b = make_button(title, lambda k=key: self.on_event(k), "pick", *(look or [group]), left=True)
+            if small:                         # a headline, with its source underneath
+                b.remove(b.get_child())
+                both = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                both.pack_start(make_label(title, width=48), False, False, 0)
+                both.pack_start(make_label(small, "note", width=48), False, False, 0)
+                b.add(both)
             b.set_sensitive(key is not None)
             box.pack_start(b, False, False, 0)
         if buttons or more:
@@ -576,7 +586,12 @@ class Badge(Popup):
         self.area, self.pet, self.timer, self.hover = area, None, 0, False
         self.on_click, self.on_menu, self.on_close = on_click, on_menu, on_close
         self.pic = Gtk.Image()
-        self.add(self.pic)
+        self.tag = None                      # why it's there, if it has news: "brief" or "alert"
+        self.words = styled(Gtk.Label(valign=Gtk.Align.CENTER, no_show_all=True), "tag")
+        row = Gtk.Box()
+        row.pack_start(self.words, False, False, 0)
+        row.pack_start(self.pic, False, False, 0)
+        self.add(row)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
                         | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         self.connect("button-press-event", self.pressed)
@@ -591,7 +606,8 @@ class Badge(Popup):
         if e.type != Gdk.EventType.BUTTON_PRESS:
             return True
         # The click in the drawing's own units, measured from its centre.
-        x, y = (v / self.SIZE * 100 - 50 for v in (e.x, e.y))
+        left = self.words.get_preferred_size()[1].width if self.tag else 0
+        x, y = (v / self.SIZE * 100 - 50 for v in (e.x - left, e.y))
         on_close = self.hover and math.hypot(x - P.CORNER[0] * 1.08, y - P.CORNER[1] * 1.08) < 20
         if e.button == 3:
             self.on_menu()
@@ -605,12 +621,17 @@ class Badge(Popup):
 
     look = None
 
-    def appear(self, pet, look=None):
-        self.pet, self.look, self.hover = pet, look, False
+    TAGS = {"brief": "Your AI brief", "alert": "Big AI news"}
+
+    def appear(self, pet, look=None, tag=None):
+        self.pet, self.look, self.hover, self.tag = pet, look, False, tag
         ax, ay, aw, ah = self.area
         self.draw(0.1)
-        self.resize(self.SIZE, self.SIZE)
-        self.move(ax + aw - self.SIZE - 6 * S, ay + ah - self.SIZE - 6 * S)
+        self.words.set_text(self.TAGS.get(tag, ""))
+        self.words.set_visible(bool(tag))
+        wide = self.SIZE + (self.words.get_preferred_size()[1].width if tag else 0)
+        self.resize(wide, self.SIZE)
+        self.move(ax + aw - wide - 6 * S, ay + ah - self.SIZE - 6 * S)
         self.show_all()
         self.get_window().set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "pointer"))
         began = time.monotonic()
@@ -631,7 +652,7 @@ class Badge(Popup):
 
     def vanish(self):
         self.stop()
-        self.pet = None
+        self.pet = self.tag = None
         self.hide()
 
 
@@ -639,7 +660,8 @@ class Buddy(Gtk.Application):
     def __init__(self, opts):
         super().__init__(application_id="local.desktopbuddy.app")
         self.opts = opts
-        self.cfg = {"minutes": 20, "off": [], "topics": [], "learn": [], "sound": False, "outfit": "season",
+        self.cfg = {"minutes": 20, "off": [], "topics": [], "learn": [], "tools": [], "sound": False, "outfit": "season",
+                    "brief": 9, "alerts": True,
                     "work": {"on": False, "from": 9, "to": 17}}
         try:
             with open(SETTINGS) as f:
@@ -648,6 +670,9 @@ class Buddy(Gtk.Application):
             self.cfg["off"] = [k for k in saved.get("off", []) if k in C.KINDS]
             self.cfg["topics"] = [str(t)[:40] for t in saved.get("topics", [])][:10]
             self.cfg["learn"] = C.Learning.tidy(saved.get("learn"))
+            self.cfg["tools"] = C.tidy_tools(saved.get("tools"))
+            self.cfg["alerts"] = saved.get("alerts") is not False
+            self.cfg["brief"] = min(max(int(saved.get("brief", 9)), 0), 23)
             self.cfg["sound"] = saved.get("sound") is True
             if saved.get("outfit") in {"none", *UNLOCKS}:
                 self.cfg["outfit"] = saved["outfit"]
@@ -667,6 +692,7 @@ class Buddy(Gtk.Application):
         self.feeds, self.bag = C.Feeds(FOUND), C.Bag(HISTORY)
         self.feeds.wanted = self.cfg["topics"]
         self.feeds.learning = C.Learning(self.cfg["learn"])
+        self.feeds.tools = self.cfg["tools"]
         self.pet, self.script, self.timer = None, None, 0
         self.event, self.panel = None, None
         self.frame, self.frames = 0, {}
@@ -717,6 +743,7 @@ class Buddy(Gtk.Application):
             self.alerts.get_boolean("show-banners")      # needed before changes are reported
         self.feeds.refresh()
         GLib.timeout_add_seconds(600, lambda: self.feeds.refresh() or True)
+        GLib.timeout_add_seconds(30, lambda: self.look_out() or True)
 
     @staticmethod
     def screen_layout():
@@ -747,6 +774,8 @@ class Buddy(Gtk.Application):
         env = {k: v for k, v in os.environ.items() if k not in ("BUDDY_SCALE", "GDK_SCALE")}
         if not self.badge.pet and self.due_at:
             env["BUDDY_WAIT"] = str(max(1, round(self.due_at - time.monotonic())))
+        if self.paused_until > time.monotonic():
+            env["BUDDY_PAUSED"] = str(round(self.paused_until - time.monotonic()))
         sys.stdout.flush()
         os.execve(sys.executable, [sys.executable, os.path.join(HERE, "buddy.py")], env)
 
@@ -756,12 +785,16 @@ class Buddy(Gtk.Application):
         """Runs on launch, and again whenever the app is started a second time."""
         first, self.started = not self.started, True
         wait = os.environ.pop("BUDDY_WAIT", "") if first else ""
+        paused = os.environ.pop("BUDDY_PAUSED", "") if first else ""
+        if paused.isdigit():
+            self.paused_until = time.monotonic() + int(paused)
         if wait.isdigit():
             self.schedule(int(wait) / 60)    # restarted for new screens: keep the old visit time
         elif first and not self.opts.kind and not self.opts.pet:
             self.remind()                    # wait in the corner until clicked
         elif self.script is None:
-            live = self.opts.kind if self.opts.kind in ("ai", "news", "today", "topics") else None
+            live = {"brief": "ai"}.get(self.opts.kind, self.opts.kind)
+            live = live if live in ("ai", "news", "today", "topics") else None
             if live and not getattr(self.feeds, live):
                 # Asked for something that's downloading right now: wait for it, up to 20 seconds.
                 give_up = time.monotonic() + 20
@@ -792,11 +825,55 @@ class Buddy(Gtk.Application):
             else:
                 self.new_pet()
                 look = self.look() if self.working() else None
-                self.badge.appear(self.pet, look and look._replace(tie=None))
+                self.badge.appear(self.pet, look and look._replace(tie=None), self.news_tag())
         return False
 
+    # ---- the AI brief and big news ----------------------------------------
+    paused_until = 0
+
+    def brief_due(self):
+        """Is it a weekday, late enough, and has today's brief not been given yet?"""
+        now = self.now()
+        return ("brief" not in self.cfg["off"] and now.weekday() < 5 and now.hour >= self.cfg["brief"] and bool(self.feeds.ai)
+                and not self.bag.seen("brief", now.date().isoformat()))
+
+    def fresh_ai(self):
+        """AI stories you haven't been shown under any headline, best first."""
+        return [s for s in self.feeds.ai if not any(self.bag.seen("ai", t) for t in s.titles or (s.title,))]
+
+    def told(self, *stories):
+        self.bag.note("ai", *(t for s in stories for t in (s.title, *s.titles)))
+
+    def big_news(self):
+        """The story worth an alert now, if any: new, major, and at most two a day."""
+        day = self.now().date().isoformat()
+        if not self.cfg["alerts"] or all(self.bag.seen("alerts", f"{day} {n}") for n in (1, 2)):
+            return None
+        return next((s for s in self.fresh_ai() if s.major and s.age() < 1.5), None)
+
+    def alerted(self):
+        day = self.now().date().isoformat()
+        self.bag.note("alerts", f"{day} {2 if self.bag.seen('alerts', f'{day} 1') else 1}")
+
+    def news_tag(self):
+        return "brief" if self.brief_due() else "alert" if self.big_news() else None
+
+    def look_out(self):
+        """Every half minute: is there a brief or big news to show in the corner?"""
+        if self.script or self.panel or self.quiet() or time.monotonic() < self.paused_until:
+            return
+        tag = self.news_tag()
+        if tag and tag != self.badge.tag:
+            self.badge.vanish()
+            self.remind()
+
     def dismiss(self):
-        """The corner face was closed: try again at the next visit time."""
+        """The corner face was closed: try again at the next visit time, without the same news."""
+        if self.badge.tag == "brief":
+            self.bag.note("brief", self.now().date().isoformat())
+        elif self.badge.tag == "alert" and (story := self.big_news()):
+            self.told(story)
+            self.alerted()
         self.badge.vanish()
         self.schedule(self.gap())
 
@@ -806,6 +883,8 @@ class Buddy(Gtk.Application):
                 GLib.source_remove(self.timer)
                 self.timer = 0
             called = self.badge.pet
+            if self.badge.tag and not self.opts.kind:
+                self.opts.kind = self.badge.tag
             self.badge.vanish()
             self.event = None
             self.script = self.visit(called)
@@ -1048,6 +1127,37 @@ class Buddy(Gtk.Application):
                         False, False, 0)
         return both
 
+    def brief_row(self):
+        """When the AI brief comes, and whether big news may show up in between."""
+        def move(by):
+            self.cfg["brief"] = min(max(self.cfg["brief"] + by, 0), 23)
+            show()
+
+        def flip():
+            self.cfg["alerts"] = not self.cfg["alerts"]
+            show()
+
+        def show():
+            h = self.cfg["brief"]
+            hour.set_text(f"{h % 12 or 12} {'am' if h < 12 else 'pm'}")
+            pic.set_from_pixbuf(switch_picture(self.cfg["alerts"], C.GROUPS["Read"][0]).get_pixbuf())
+            self.save()
+        hour, pic, row = Gtk.Label(width_chars=5), Gtk.Image(), Gtk.Box(spacing=4 * S)
+        row.pack_start(Gtk.Label(label="AI brief, weekdays at", margin_start=6 * S, margin_end=4 * S), False, False, 0)
+        row.pack_start(make_button("−", lambda: move(-1), "round"), False, False, 0)
+        row.pack_start(hour, False, False, 0)
+        row.pack_start(make_button("+", lambda: move(1), "round"), False, False, 0)
+        line = Gtk.Box(spacing=10 * S)
+        line.pack_start(Gtk.Label(label="Big news alerts"), False, False, 0)
+        line.pack_start(pic, False, False, 0)
+        self.alert_switch = styled(Gtk.Button(), "switch")
+        self.alert_switch.set_can_focus(False)
+        self.alert_switch.add(line)
+        self.alert_switch.connect("clicked", lambda _b: flip())
+        row.pack_end(self.alert_switch, False, False, 0)
+        show()
+        return row
+
     def show_panel(self):
         if self.panel:
             self.panel.destroy()
@@ -1084,6 +1194,7 @@ class Buddy(Gtk.Application):
         show_minutes()
         box.pack_start(row, False, False, 0)
         box.pack_start(self.work_row(), False, False, 0)
+        box.pack_start(self.brief_row(), False, False, 0)
 
         def toggle(kind, pic, colour):
             off = self.cfg["off"]
@@ -1119,6 +1230,7 @@ class Buddy(Gtk.Application):
             if self.script is None:
                 self.badge.vanish()
                 self.schedule(60)
+                self.paused_until = time.monotonic() + 3600
             else:
                 self.pausing = True
                 self.send(BYE)
@@ -1303,7 +1415,7 @@ class Buddy(Gtk.Application):
         if self.opts.kind:
             kind, self.opts.kind = self.opts.kind, None
             return kind
-        on = [k for k in C.KINDS if k not in self.cfg["off"] and (k in WORK_KINDS or not self.working())]
+        on = [k for k in C.KINDS if k != "brief" and k not in self.cfg["off"] and (k in WORK_KINDS or not self.working())]
         # AI news, AI articles and the person's own topics come up more often than the rest.
         loved = [k for k in ("ai", "news", "topics") if k in on and getattr(self.feeds, k) and k != self.last_kind]
         if loved and random.random() < 0.2 + 0.1 * len(loved):
@@ -1355,6 +1467,7 @@ class Buddy(Gtk.Application):
         yield from self.walk(corner, 190)
         if self.pausing:
             self.pausing = False
+            self.paused_until = time.monotonic() + 3600
             GLib.idle_add(lambda: self.schedule(60) and False)
 
     # ---- things to read ----------------------------------------------------
@@ -1406,7 +1519,54 @@ class Buddy(Gtk.Application):
     def do_ai(self, kind):
         if not self.feeds.ai:
             return (yield from self.read(kind, "I couldn't fetch the AI news. Maybe we're offline?"))
-        return (yield from self.link(kind, self.bag.pick(kind, self.feeds.ai)))
+        # The best unseen story, or an old one once everything has been seen.
+        story = next(iter(self.fresh_ai()), None) or self.bag.pick(kind, self.feeds.ai)
+        self.told(story)
+        return (yield from self.link(kind, (story.title, story.link, story.note())))
+
+    def do_alert(self, _kind):
+        story = self.big_news()
+        if not story:                        # it went stale while waiting in the corner
+            return (yield from self.do_ai("ai"))
+        self.told(story)
+        self.alerted()
+        return (yield from self.link("ai", (story.title, story.link, "Big news · " + story.note())))
+
+    def brief(self):
+        """The stories for a brief: the best new ones, with at most two from the same place."""
+        window = 3 if self.now().weekday() == 0 else 1
+        out = []
+        for s in sorted(self.fresh_ai(), key=lambda s: (s.age() > window, s.rank()[1:])):
+            if s.age() < 4 and sum(o.by == s.by for o in out) < 2:
+                out.append(s)
+        return out[:5], window
+
+    def do_brief(self, kind):
+        """The day's top AI stories in one bubble, which stays open while you read them."""
+        if not self.feeds.ai:
+            return (yield from self.read(kind, "I couldn't fetch the AI news. Maybe we're offline?"))
+        stories, window = self.brief()
+        tools = [t for t in self.feeds.releases if not self.bag.seen("tools", t.title)]
+        self.bag.note("brief", self.now().date().isoformat())
+        if not stories and not tools:
+            return (yield from self.read(kind, "You've seen all of today's AI news. Nicely done!"))
+        self.told(*stories)
+        self.bag.note("tools", *(t.title for t in tools))
+        since = "since Friday" if window == 3 else "since yesterday"
+        lately = any(s.age() > window for s in stories)
+        self.say(kind, None, head="Top stories " + ("from the last few days" if lately else since),
+                 picks=[(i, f"{s.title}\n{s.note()}") for i, s in enumerate(stories + tools)])
+        end = time.monotonic() + 300
+        while time.monotonic() < end:
+            ev, self.event = self.event, None
+            if isinstance(ev, int):
+                open_link((stories + tools)[ev].link)
+                end = time.monotonic() + 300
+            elif ev and ev != "bubble":
+                return NEXT if ev == "pet" else ev
+            self.idle()
+            yield
+        return "timeout"
 
     def do_today(self, kind):
         if not self.feeds.today:
