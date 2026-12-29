@@ -62,6 +62,7 @@ You need Ubuntu with the GNOME desktop. It has been tested on Ubuntu 26.04 with 
 | Start any activity now | Choose **Play now** in settings |
 | Open saved items, topics or friends | Use settings, or right-click the app menu icon |
 
+- **Work mode** keeps pets out of the way on weekdays, during hours you choose in settings. They come once an hour at most, bring only news, facts and rest breaks, and leave after two. Puzzles and games come back after work, and **Play now** always works.
 - **Presenting?** Turn on Do Not Disturb and the corner face stays hidden.
 - **Friends:** pats, treats, games and breaks earn hearts, and hearts unlock outfits.
 - **Sounds** are off until you switch them on in settings.

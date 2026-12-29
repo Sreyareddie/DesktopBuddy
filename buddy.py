@@ -13,7 +13,7 @@ import random
 import subprocess
 import sys
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,6 +54,8 @@ import sounds  # noqa: E402
 SIZE = 136 * S             # how big a pet is on screen
 FOOT = SIZE * (P.UNITS - P.GROUND) / P.UNITS
 FPS = 30
+WORK_KINDS = C.GROUPS["Read"][1] + C.GROUPS["Rest"][1]      # what pets bring during work hours
+WORK_GAP, WORK_ITEMS = 60, 2      # minutes between visits, and things per visit, at the most often
 NEXT, BYE = "next", "bye"
 BALL = 40 * S
 GRAVITY = 1700 * S
@@ -457,6 +459,7 @@ class Bubble(Popup):
         self.area, self.on_event = area, on_event
         self.at, self.age = None, 99
         self.kind, self.shown = None, 0      # what's in it, and how many it has shown
+        self.last = False                    # the last thing of this visit?
         self.connect("size-allocate", lambda *_: self.place())
 
     def fill(self, pet, kind, text, x, bottom, buttons=(), picks=(), head=None, note=None,
@@ -509,7 +512,8 @@ class Bubble(Popup):
             for key, words in buttons:
                 row.pack_start(make_button(words, lambda k=key: self.on_event(k), "go", group), False, False, 0)
             if more:
-                row.pack_start(make_button("Something else", lambda: self.on_event(NEXT)), False, False, 0)
+                words, event = ("Back to work", BYE) if self.last else ("Something else", NEXT)
+                row.pack_start(make_button(words, lambda: self.on_event(event)), False, False, 0)
             box.pack_start(row, False, False, 0)
 
         over = Gtk.Overlay()
@@ -624,7 +628,8 @@ class Buddy(Gtk.Application):
     def __init__(self, opts):
         super().__init__(application_id="local.desktopbuddy.app")
         self.opts = opts
-        self.cfg = {"minutes": 20, "off": [], "topics": [], "sound": False, "outfit": "season"}
+        self.cfg = {"minutes": 20, "off": [], "topics": [], "sound": False, "outfit": "season",
+                    "work": {"on": False, "from": 9, "to": 17}}
         try:
             with open(SETTINGS) as f:
                 saved = json.load(f)
@@ -634,6 +639,10 @@ class Buddy(Gtk.Application):
             self.cfg["sound"] = saved.get("sound") is True
             if saved.get("outfit") in {"none", *UNLOCKS}:
                 self.cfg["outfit"] = saved["outfit"]
+            work = saved.get("work") or {}
+            begin, end = int(work.get("from", 9)), int(work.get("to", 17))
+            if 0 <= begin < end <= 24:
+                self.cfg["work"] = {"on": work.get("on") is True, "from": begin, "to": end}
         except (OSError, ValueError, TypeError, AttributeError):
             pass
         self.progress, self.flash = Progress(PROGRESS), None
@@ -775,7 +784,7 @@ class Buddy(Gtk.Application):
     def dismiss(self):
         """The corner face was closed: try again at the next visit time."""
         self.badge.vanish()
-        self.schedule(self.cfg["minutes"])
+        self.schedule(self.gap())
 
     def start_visit(self):
         if self.script is None:
@@ -826,8 +835,24 @@ class Buddy(Gtk.Application):
         self.bubble.hide()
         self.frames.clear()                  # give the memory back between visits
         self.script = None
-        self.schedule(self.cfg["minutes"])
+        self.schedule(self.gap())
         return False                         # nothing runs until the next visit
+
+    now = staticmethod(datetime.now)
+
+    def working(self):
+        """Is it a weekday, within the hours chosen for work mode?"""
+        now, work = self.now(), self.cfg["work"]
+        return work["on"] and now.weekday() < 5 and work["from"] <= now.hour < work["to"]
+
+    def gap(self):
+        """Minutes until the next visit: longer during work, but not long past the end of it."""
+        usual = self.cfg["minutes"]
+        if not self.working():
+            return usual
+        now = self.now()
+        left = self.cfg["work"]["to"] * 60 - now.hour * 60 - now.minute
+        return min(max(WORK_GAP, usual), left + usual)
 
     def schedule(self, minutes):
         if self.timer:
@@ -953,6 +978,56 @@ class Buddy(Gtk.Application):
             self.send("bubble")
         return True
 
+    def work_row(self):
+        """Work mode in the settings: a switch, and the hours it covers."""
+        work, blue = self.cfg["work"], C.GROUPS["Read"][0]
+
+        def changed():
+            self.save()
+            show()
+            if self.script is None and not self.badge.pet and self.timer:
+                self.schedule(self.gap())
+
+        def flip():
+            work["on"] = not work["on"]
+            changed()
+
+        def move(end, by):
+            new = {**work, end: work[end] + by}
+            if 0 <= new["from"] < new["to"] <= 24:
+                work.update(new)
+                changed()
+
+        def show():
+            pic.set_from_pixbuf(switch_picture(work["on"], blue).get_pixbuf())
+            for end, label in hours.items():
+                h = work[end]
+                label.set_text(f"{h % 12 or 12} {'am' if h % 24 < 12 else 'pm'}")
+
+        pic, hours = switch_picture(work["on"], blue), {}
+        switch = styled(Gtk.Button(), "switch")
+        switch.set_can_focus(False)
+        line = Gtk.Box(spacing=10 * S)
+        line.pack_start(Gtk.Label(label="Work mode"), False, False, 0)
+        line.pack_start(pic, False, False, 0)
+        switch.add(line)
+        switch.connect("clicked", lambda _b: flip())
+        self.work_switch = switch
+        row = Gtk.Box(spacing=4 * S)
+        row.pack_start(switch, False, False, 0)
+        for end, words in (("from", "Weekdays"), ("to", "to")):
+            hours[end] = Gtk.Label(width_chars=5)
+            row.pack_start(styled(Gtk.Label(label=words), "note"), False, False, 4 * S)
+            row.pack_start(make_button("−", lambda e=end: move(e, -1), "round"), False, False, 0)
+            row.pack_start(hours[end], False, False, 0)
+            row.pack_start(make_button("+", lambda e=end: move(e, 1), "round"), False, False, 0)
+        show()
+        both = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2 * S)
+        both.pack_start(row, False, False, 0)
+        both.pack_start(make_label("At work: news, facts and rest breaks only, hourly at most, two at a time.", "note"),
+                        False, False, 0)
+        return both
+
     def show_panel(self):
         if self.panel:
             self.panel.destroy()
@@ -975,7 +1050,7 @@ class Buddy(Gtk.Application):
             self.cfg["minutes"] = m
             self.save()
             if self.script is None and not self.badge.pet:
-                self.schedule(m)
+                self.schedule(self.gap())
             show_minutes()
 
         def show_minutes():
@@ -988,6 +1063,7 @@ class Buddy(Gtk.Application):
             row.pack_start(times[m], False, False, 0)
         show_minutes()
         box.pack_start(row, False, False, 0)
+        box.pack_start(self.work_row(), False, False, 0)
 
         def toggle(kind, pic, colour):
             off = self.cfg["off"]
@@ -1054,7 +1130,7 @@ class Buddy(Gtk.Application):
         ax, ay, aw, ah = self.area
         w.move(ax + (aw - size.width) // 2, ay + (ah - size.height) // 2)
 
-    pausing = False
+    pausing = last = False
     last_kind = None
     started = False
 
@@ -1094,6 +1170,7 @@ class Buddy(Gtk.Application):
         self.event = None
         if self.flash and not kw.get("bar"):
             kw["note"], self.flash = self.flash, None
+        self.bubble.last = self.last
         self.bubble.fill(self.pet, kind, text, self.x, self.floor - SIZE * scale + 8 * S, **kw)
 
     # ---- movement (each of these is a script that yields once per frame) ---
@@ -1156,7 +1233,7 @@ class Buddy(Gtk.Application):
         if self.opts.kind:
             kind, self.opts.kind = self.opts.kind, None
             return kind
-        on = [k for k in C.KINDS if k not in self.cfg["off"]]
+        on = [k for k in C.KINDS if k not in self.cfg["off"] and (k in WORK_KINDS or not self.working())]
         # AI news and the person's own topics come up more often than the rest.
         loved = [k for k in ("ai", "topics") if k in on and getattr(self.feeds, k) and k != self.last_kind]
         if loved and random.random() < 0.2 + 0.1 * len(loved):
@@ -1185,12 +1262,15 @@ class Buddy(Gtk.Application):
         if not stay or not ax + aw * 0.15 < self.x < ax + aw * 0.85:
             yield from self.walk(ax + aw * random.uniform(0.3, 0.7), 300 if stay else 150)
         self.sound()
+        items = 0
         while True:
+            items += 1
+            self.last = self.working() and items >= WORK_ITEMS
             kind = self.new_kind()
             result = yield from getattr(self, "do_" + kind)(kind)
             self.bubble.hide()
             self.extra.clear()
-            if result != NEXT:
+            if result != NEXT or self.last:
                 break
             # A different pet takes over: this one jumps, and the new one lands.
             for i in range(12):
