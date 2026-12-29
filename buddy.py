@@ -2079,7 +2079,7 @@ class Buddy(Gtk.Application):
 
     SIDES = {"bottom": None, "left": GdkPixbuf.PixbufRotation.CLOCKWISE, "right": GdkPixbuf.PixbufRotation.COUNTERCLOCKWISE,
              "top": GdkPixbuf.PixbufRotation.UPSIDEDOWN}
-    HIDING = ((1.3, 0.6), (1.0, 0.5), (0.75, 0.42))      # each catch makes it harder: seconds in sight, and how much shows
+    HIDING = ((0.9, 0.5), (0.75, 0.42), (0.6, 0.36))      # each catch makes it harder: seconds in sight, and how much shows
     PEEKS = 12
 
     def peek(self, side, at, depth, pose="sit"):
