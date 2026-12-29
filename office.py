@@ -39,7 +39,8 @@ def tie(p, pet, style, turn):
     c, line, colour = p.c, p.line, TIES[pet]
     dark = P.mix(colour, "#1A1020", 0.5)
     c.save()
-    c.translate(turn * -2, CHIN.get(pet, 44))
+    c.translate(turn * 9, CHIN.get(pet, 44))
+    c.scale(1 - turn * 0.18, 1)              # seen a little from the side
     p.line = dark
     if style != "neat":
         if style == "loose":                 # the band shows once the knot hangs low
@@ -93,12 +94,12 @@ def bag(p, x, y):
     """A briefcase at the pet's side, with its middle at x, y."""
     c, line = p.c, p.line
     p.line = P.rgb("#4B3220")
-    c.arc(x, y - 15, 8, math.pi, 0)
+    c.arc(x, y - 14, 8, math.pi, 0)
     c.set_source_rgb(*p.line)
     c.set_line_width(4)
     c.stroke()
-    box(p, x - 23, y - 15, 46, 30, 6, "#A8744A", 3.4)
-    p.limb_plain(x - 21, y - 4, x + 21, y - 4, 3, "#4B3220")
+    box(p, x - 21, y - 14, 42, 27, 6, "#A8744A", 3.4)
+    p.limb_plain(x - 19, y - 4, x + 19, y - 4, 3, "#4B3220")
     box(p, x - 4.5, y - 8, 9, 9, 2, "#FFD257", 2.4)
     p.line = line
 

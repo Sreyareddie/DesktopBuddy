@@ -57,4 +57,8 @@ check("every pet draws in every pose, outfit and work look", True)
 check("movements loop without a jump", all(
     max(abs(a - b) for a, b in zip(P.render(pet, 60, pose, 0).tobytes(), P.render(pet, 60, pose, P.LOOP[pose]).tobytes())) < 12
     for pet in P.PETS for pose in P.LOOP))
+smart = office.Look("neat", True, True)
+check("the walk to work loops too", all(
+    max(abs(a - b) for a, b in zip(P.render(pet, 60, "walk", 0, None, smart).tobytes(),
+                                   P.render(pet, 60, "walk", P.LOOP["walk"], None, smart).tobytes())) < 12 for pet in P.PETS))
 sys.exit(bool(bad))

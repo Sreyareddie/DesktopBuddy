@@ -577,8 +577,45 @@ def front(p, pet, pose, t):
     c.restore()
 
 
+def commute(p, pet, t):
+    """Heading right on two legs, dressed for work, perhaps with a bag in one paw."""
+    k = PETS[pet]
+    m, dk, lt = k["main"], k["dark"], k["light"]
+    c = p.c
+    a = t * 11
+    step = math.sin(a)
+    bob = abs(step) * 3
+    foot = BEAK if pet in BIRDS else dk if pet in DARK_PAWS else m if pet in ("turtle", "frog") else lt
+    arm = dk if pet in (*DARK_PAWS, *BIRDS) else m
+    c.translate(100, GROUND)
+    c.rotate(step * 0.035)
+    c.translate(-100, -GROUND)
+    if pet in TAILS:
+        tail(p, pet, 66, 158 - bob, -1, t, 11)
+    if pet == "turtle":
+        p.oval(84, 148 - bob, 40, 38, k["shell"])
+    for i, x in enumerate((112, 88)):         # the far foot, then the near one
+        swing = math.sin(a + i * math.pi)
+        p.oval(x + swing * 9, 184 - max(0, math.cos(a + i * math.pi)) * 7, 16, 8, foot)
+    p.oval(99, 147 - bob, 37, 38, m)
+    p.oval(108, 152 - bob, 25, 30, lt, outline=0)
+    c.save()
+    c.translate(104, {"bunny": 98, "penguin": 82, "owl": 84}.get(pet, 90) - bob * 1.2)
+    c.scale(0.95, 0.95)
+    head(p, pet, "sit", 1, 0, bounce=math.sin(a * 2) * 0.4)
+    c.restore()
+    # The near arm swings a little, and the bag hangs straight down from it.
+    x, y = 77 - step * 5, 157 - bob
+    if p.look.bag:
+        office.bag(p, x, y + 17)
+    p.limb(82, 141 - bob, x, y, 11, arm)
+
+
 def walk(p, pet, t):
     """Heading right. One stride takes a little over half a second."""
+    if p.look:
+        commute(p, pet, t)
+        return
     k = PETS[pet]
     m, dk, lt = k["main"], k["dark"], k["light"]
     c = p.c
@@ -597,8 +634,6 @@ def walk(p, pet, t):
         c.rotate(0.3 + math.sin(a) * 0.3)
         p.oval(0, 22, 11, 28, dk)
         c.restore()
-        if p.look and p.look.bag:
-            office.bag(p, 80, 152)
         c.translate(102, 80)
         head(p, pet, "sit", 1, 0)
         return
@@ -617,8 +652,6 @@ def walk(p, pet, t):
         p.oval(96, 164, 30, 19, lt, outline=0)
         p.oval(62 - jump * 8, 184 + jump * 3, 24, 8, back, rot=jump * 0.45)
         p.oval(64, 163, 25, 22, back, rot=-0.2)
-        if p.look and p.look.bag:
-            office.bag(p, 74, 140)
         c.translate(126, 106 if pet == "bunny" else 118)
         c.scale(0.9, 0.9)
         head(p, pet, "sit", 1, 0, bounce=jump)
@@ -642,8 +675,6 @@ def walk(p, pet, t):
         lift = max(0, s * math.cos(a)) * 6
         p.limb(x, 160, x + s * swing, 182 - lift, 15, dk if pet == "panda" else m)
         p.limb_plain(x + s * swing - 1, 183 - lift, x + s * swing + 2, 183 - lift, 14, paw)
-    if p.look and p.look.bag:
-        office.bag(p, 80, 151 - bob)
     c.translate(126, 98 - bob * 1.3)
     c.scale(0.9, 0.9)
     head(p, pet, "sit", 1, 0, bounce=math.sin(a * 2) * 0.6)
