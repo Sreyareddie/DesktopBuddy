@@ -385,8 +385,12 @@ def wear(p, pet, item, turn):
             p.blob([(x - 17, y - 9), (x + 17, y - 9), (x + 15, y + 8), (x, y + 14), (x - 15, y + 8)], "#3A3548", outline=3)
             p.oval(x - 6, y - 4, 5, 2.6, "#A79FC0", rot=-0.5, outline=0, shade=False)
     elif item in ("bow", "flower"):
-        c.translate(30 + turn * 3, top + 11)
-        c.rotate(0.35)
+        if pet == "frog":                    # between the eyes
+            c.translate(turn * 11, top + 1)
+            c.scale(0.8, 0.8)
+        else:
+            c.translate(30 + turn * 3, top + 11)
+            c.rotate(0.35)
         if item == "bow":
             p.line = rgb("#A23A63")
             for side in (-1, 1):
@@ -399,7 +403,11 @@ def wear(p, pet, item, turn):
                 p.oval(math.cos(a) * 9, math.sin(a) * 9, 7.5, 7.5, "#FFC1D8", outline=2.4)
             p.oval(0, 0, 6, 6, "#FFD257", outline=2.4)
     else:
-        c.translate(turn * 5, top + 7)
+        if pet == "frog":                    # resting on the eyes, not over them
+            c.translate(turn * 11, top - 9)
+            c.scale(0.86, 0.86)
+        else:
+            c.translate(turn * 5, top + 7)
         c.rotate(-0.08 + turn * 0.1)
         if item == "santa":
             p.line = rgb("#8A2230")
