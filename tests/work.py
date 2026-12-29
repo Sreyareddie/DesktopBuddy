@@ -36,12 +36,33 @@ def script():
     kinds = {a.new_kind() for _ in range(300)}
     check("work has none, but does have breaks", kinds <= set(B.WORK_KINDS) and "eyes" in kinds and "dyk" in kinds)
 
+    a.pet = "owl"
+    check("a tie and glasses at work", a.look() == B.office.Look("neat", True, False))
+    at(29, 19)
+    check("a loose tie in the last hour", a.look().tie == "loose")
+    at(25, 19)
+    check("no tie on Friday", a.look().tie == "open")
+    at(29, 12)
+    a.cfg["outfit"], a.progress.hearts = "scarf", 99
+    check("a scarf replaces the tie", a.look() == B.office.Look(None, True, False))
+    a.cfg["outfit"] = "shades"
+    check("sunglasses replace the glasses", a.look() == B.office.Look("neat", False, False))
+    a.cfg["outfit"] = "season"
+
     a.play("catch")
     seen = lambda n: a.bubble.shown > n and a.bubble.get_visible() and a.bubble.age >= 7
     check("Play now still brings a game", (yield from until(lambda: seen(0) and a.bubble.kind == "catch", 16)))
+    check("in work clothes, with the laptop put away", a.smart and a.lid is None)
     a.play("dyk")
     yield from until(lambda: seen(0) and a.bubble.kind == "dyk", 16)
     check("the first thing offers another", has(a.bubble, "Something else") and not has(a.bubble, "Back to work"))
+    check("the laptop opens to read", (yield from until(lambda: a.lid == 1, 3)))
+    a.dress("eyes")
+    check("and shuts for a rest", (yield from until(lambda: a.lid == 0, 3)))
+    floor = a.body.get_position()[1] + a.body.get_size()[1]
+    a.draw("happy", up=40 * B.S)
+    yield 0.1
+    check("the desk stays put when the pet hops", abs(a.body.get_position()[1] + a.body.get_size()[1] - floor) <= 1)
     n = a.bubble.shown
     press(a.bubble, "Something else")
     yield from until(lambda: seen(n), 10)
@@ -57,6 +78,12 @@ def script():
           saved("SETTINGS")["work"]["on"] is False and a.due_at - B.time.monotonic() <= 1200)
     press(a.panel, "+")
     check("the hours can be changed", saved("SETTINGS")["work"]["from"] == 12)
+
+
+    a.cfg["work"]["on"] = True
+    at(29, 21)
+    a.dress("dyk")
+    check("ordinary clothes after work", not a.smart)
 
 
 run(a, script())

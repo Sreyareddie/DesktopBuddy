@@ -1,7 +1,7 @@
 """The pets, drawn as smooth cartoon shapes on a 200x200 canvas.
 
 render(pet, size, pose, t) returns a PIL RGBA image, where t is the time in
-seconds. Poses: sit, blink, happy (facing you) and walk (heading right).
+seconds. Poses: sit, blink, yawn, happy (facing you) and walk (heading right).
 """
 import math
 
@@ -30,7 +30,7 @@ TAU = 2 * math.pi
 DARK_PAWS = ("fox", "panda", "redpanda")
 TAILS = ("dog", "cat", "bunny", "fox", "redpanda")
 BIRDS = ("penguin", "owl")
-LOOP = {"sit": TAU / 1.1, "blink": TAU / 1.1, "happy": TAU / 2.2, "walk": TAU / 11}
+LOOP = {"sit": TAU / 1.1, "blink": TAU / 1.1, "happy": TAU / 2.2, "walk": TAU / 11, "yawn": TAU / 1.1}
 
 
 def rgb(c):
@@ -44,6 +44,7 @@ def mix(c, other, k):
 class Pen:
     def __init__(self, c, line):
         self.c, self.line, self.wear = c, rgb(line), None
+        self.look, self.eyes = None, None    # work clothes, and where the eyes are
         c.set_line_join(cairo.LINE_JOIN_ROUND)
         c.set_line_cap(cairo.LINE_CAP_ROUND)
 
@@ -129,11 +130,12 @@ class Pen:
 
 
 def eyes(p, pose, gap, y, turn, size=1.0):
+    p.eyes = gap, y, size
     for side in (-1, 1):
         # When the head turns, the far eye gets a little narrower.
         w = size * (1 - 0.18 * turn * (side > 0))
         x = side * gap + turn * 15 - turn * 4 * (side > 0)
-        if pose == "blink":
+        if pose in ("blink", "yawn"):
             p.curve(x - 9 * w, y, x, y + 8, x + 9 * w, y, 4)
         elif pose == "happy":
             p.curve(x - 10 * w, y + 4, x, y - 13, x + 10 * w, y + 4, 4.4)
@@ -173,12 +175,22 @@ def mouth(p, x, y, happy, w=8):
         p.curve(x, y, x + w / 2, y + 8, x + w, y, 3.2)
 
 
+def yawn(p, x, y, size=1.0):
+    p.oval(x, y, 8.5 * size, 10.5 * size, "#8C2F45", outline=3.2, shade=False)
+    p.oval(x, y + 5 * size, 5 * size, 4 * size, "#FF8FA3", outline=0, shade=False)
+
+
 def flip_points(pts, side):
     return [(x * side, y) for x, y in pts]
 
 
 def head(p, pet, pose, turn, t, bounce=0):
+    look = p.look
+    if look and look.tie:
+        office.tie(p, pet, look.tie, turn)
     bare_head(p, pet, pose, turn, t, bounce)
+    if look and look.glasses:
+        office.glasses(p, turn)
     if p.wear:
         wear(p, pet, p.wear, turn)
 
@@ -287,6 +299,8 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
         cheeks(p, 42, 6, turn, 0.8)
         if happy:
             mouth(p, fx, 6, True, 15)
+        elif pose == "yawn":
+            yawn(p, fx, 16, 1.15)
         else:
             p.curve(fx - 24, 6, fx, 21, fx + 24, 6, 3.8)
         return
@@ -295,6 +309,8 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
         cheeks(p, 33, 14, turn)
         if happy:
             mouth(p, fx * 1.2, 14, True, 9)
+        elif pose == "yawn":
+            yawn(p, fx * 1.2, 20, 0.9)
         else:
             p.curve(fx * 1.2 - 11, 15, fx * 1.2, 25, fx * 1.2 + 11, 15, 3.6)
         return
@@ -302,6 +318,8 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
         eyes(p, pose, 21, 2, turn, 1.12)
         cheeks(p, 40, 21, turn, 0.6)
         bx = fx * 1.5
+        if pose == "yawn":
+            yawn(p, bx, 26, 0.85)
         p.blob([(bx - 7, 11), (bx, 8), (bx + 7, 11), (bx, 25 if happy else 22)], BEAK, outline=3)
         return
     if pet == "penguin":
@@ -310,6 +328,8 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
         bx = fx * 1.5
         if happy:
             p.blob([(bx - 9, 14), (bx, 26), (bx + 9, 14)], "#E88F22", outline=3)
+        elif pose == "yawn":
+            yawn(p, bx, 25, 0.85)
         p.blob([(bx - 12, 11), (bx, 6), (bx + 12 + turn * 6, 11), (bx + turn * 5, 19)], BEAK, outline=3)
         return
 
@@ -325,7 +345,10 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
     cheeks(p, 39, 19, turn, 0.85 if pet == "bunny" else 0.6)
     nx = fx * 1.45
     if pet == "dog":
-        mouth(p, nx, 24, happy, 9)
+        if pose == "yawn":
+            yawn(p, nx, 33)
+        else:
+            mouth(p, nx, 24, happy, 9)
         p.oval(nx, 16, 9.5, 7, "#4A2D28", outline=0)
         p.oval(nx - 3, 13.5, 3, 1.8, WHITE, outline=0, shade=False)
         for side in (-1, 1):                      # floppy ears go on top
@@ -338,11 +361,17 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
             p.blob(flip_points(ear, side), dk)
             c.restore()
     elif pet in ("fox", "panda", "redpanda"):
-        mouth(p, nx, 25, happy, 8)
+        if pose == "yawn":
+            yawn(p, nx, 33)
+        else:
+            mouth(p, nx, 25, happy, 8)
         p.oval(nx, 18, 8, 6, "#3C2224", outline=0)
         p.oval(nx - 2.5, 16, 2.4, 1.5, WHITE, outline=0, shade=False)
     else:
-        mouth(p, nx, 21, happy, 7)
+        if pose == "yawn":
+            yawn(p, nx, 30)
+        else:
+            mouth(p, nx, 21, happy, 7)
         p.blob([(nx - 6, 13), (nx + 6, 13), (nx, 20)], "#F2798F", outline=0)
         if pet == "cat":
             for side in (-1, 1):
@@ -568,6 +597,8 @@ def walk(p, pet, t):
         c.rotate(0.3 + math.sin(a) * 0.3)
         p.oval(0, 22, 11, 28, dk)
         c.restore()
+        if p.look and p.look.bag:
+            office.bag(p, 80, 152)
         c.translate(102, 80)
         head(p, pet, "sit", 1, 0)
         return
@@ -586,6 +617,8 @@ def walk(p, pet, t):
         p.oval(96, 164, 30, 19, lt, outline=0)
         p.oval(62 - jump * 8, 184 + jump * 3, 24, 8, back, rot=jump * 0.45)
         p.oval(64, 163, 25, 22, back, rot=-0.2)
+        if p.look and p.look.bag:
+            office.bag(p, 74, 140)
         c.translate(126, 106 if pet == "bunny" else 118)
         c.scale(0.9, 0.9)
         head(p, pet, "sit", 1, 0, bounce=jump)
@@ -609,6 +642,8 @@ def walk(p, pet, t):
         lift = max(0, s * math.cos(a)) * 6
         p.limb(x, 160, x + s * swing, 182 - lift, 15, dk if pet == "panda" else m)
         p.limb_plain(x + s * swing - 1, 183 - lift, x + s * swing + 2, 183 - lift, 14, paw)
+    if p.look and p.look.bag:
+        office.bag(p, 80, 151 - bob)
     c.translate(126, 98 - bob * 1.3)
     c.scale(0.9, 0.9)
     head(p, pet, "sit", 1, 0, bounce=math.sin(a * 2) * 0.6)
@@ -621,12 +656,12 @@ def to_image(surface):
                             surface.get_stride(), 1).convert("RGBA")
 
 
-def render(pet, size, pose="sit", t=0.0, wear=None):
+def render(pet, size, pose="sit", t=0.0, wear=None, look=None):
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
     c = cairo.Context(surface)
     c.scale(size / UNITS, size / UNITS)
     p = Pen(c, PETS[pet]["line"])
-    p.wear = wear
+    p.wear, p.look = wear, look
     if pet in ("bunny", "fox", "redpanda"):          # tall ears and a long tail need more room
         c.translate(100 + (6 if pose == "walk" else -4), GROUND)
         c.scale(0.9, 0.9)
@@ -652,7 +687,7 @@ def face(pet, size):
 CORNER = (28, -27)          # where the badge's dot and close button sit, from its centre
 
 
-def badge(pet, size, zoom=1.0, close=False, dot=True):
+def badge(pet, size, zoom=1.0, close=False, dot=True, look=None):
     """The pet's face in a round bubble, with a small red dot, or a close button instead."""
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
     c = cairo.Context(surface)
@@ -661,6 +696,7 @@ def badge(pet, size, zoom=1.0, close=False, dot=True):
     c.scale(zoom, zoom)
     k = PETS[pet]
     p = Pen(c, k["line"])
+    p.look = look
     p.glow(0, 5, 47, 45, "#28193A", 0.55)
     p.oval(0, 0, 38, 38, mix_hex(k["main"], "#FFFFFF", 0.78), outline=3.2)
     c.save()
@@ -786,3 +822,6 @@ def heart(size):
     p.finish("#FF6F91", 2.6)
     p.oval(13, 13, 3.4, 2.4, WHITE, rot=-0.6, outline=0, shade=False)
     return to_image(surface)
+
+
+import office  # noqa: E402  (last, because it draws with the tools above)

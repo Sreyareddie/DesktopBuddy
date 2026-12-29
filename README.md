@@ -62,7 +62,7 @@ You need Ubuntu with the GNOME desktop. It has been tested on Ubuntu 26.04 with 
 | Start any activity now | Choose **Play now** in settings |
 | Open saved items, topics or friends | Use settings, or right-click the app menu icon |
 
-- **Work mode** keeps pets out of the way on weekdays, during hours you choose in settings. They come once an hour at most, bring only news, facts and rest breaks, and leave after two. Puzzles and games come back after work, and **Play now** always works.
+- **Work mode** keeps pets out of the way on weekdays, during hours you choose in settings. They come once an hour at most, bring only news, facts and rest breaks, and leave after two. Puzzles and games come back after work, and **Play now** always works. At work, pets wear a tie and bring a laptop and something of their own. They loosen up in the last hour, and skip the tie on Fridays.
 - **Presenting?** Turn on Do Not Disturb and the corner face stays hidden.
 - **Friends:** pats, treats, games and breaks earn hearts, and hearts unlock outfits.
 - **Sounds** are off until you switch them on in settings.
@@ -97,6 +97,7 @@ News refreshes about every half hour. The app makes up its own number patterns, 
 |---|---|
 | `buddy.py` | The app: windows, movement and games |
 | `pets.py` | Draws the pets and their outfits |
+| `office.py` | Work clothes, laptops and desk things |
 | `content.py` | What the pets say, and where it comes from |
 | `puzzles.py` | Word scrambles, number patterns and odd one out |
 | `sounds.py` | Makes the sounds |

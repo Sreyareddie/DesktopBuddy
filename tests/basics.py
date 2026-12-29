@@ -6,6 +6,7 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import content as C  # noqa: E402
+import office  # noqa: E402
 import pets as P  # noqa: E402
 import puzzles  # noqa: E402
 import sounds  # noqa: E402
@@ -48,7 +49,11 @@ for pet in P.PETS:
     for pose in P.LOOP:
         for outfit in (None, *P.OUTFITS):
             P.render(pet, 40, pose, 0.1, outfit)
-check("every pet draws in every pose and outfit", True)
+        for tie in ("neat", "loose", "open", None):
+            P.render(pet, 40, pose, 0.1, None, office.Look(tie, True, True))
+    for lid in (0, 0.2, 0.6, 1):
+        office.desk(pet, 40, lid, None if lid == 0.2 else (0, 1))
+check("every pet draws in every pose, outfit and work look", True)
 check("movements loop without a jump", all(
     max(abs(a - b) for a, b in zip(P.render(pet, 60, pose, 0).tobytes(), P.render(pet, 60, pose, P.LOOP[pose]).tobytes())) < 12
     for pet in P.PETS for pose in P.LOOP))

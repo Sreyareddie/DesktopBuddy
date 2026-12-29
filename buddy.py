@@ -47,6 +47,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 import content as C  # noqa: E402
+import office  # noqa: E402
 import pets as P  # noqa: E402
 import puzzles  # noqa: E402
 import sounds  # noqa: E402
@@ -592,10 +593,12 @@ class Badge(Popup):
 
     def draw(self, zoom):
         if self.pet:
-            self.pic.set_from_pixbuf(to_pixbuf(P.badge(self.pet, self.SIZE, zoom, close=self.hover)))
+            self.pic.set_from_pixbuf(to_pixbuf(P.badge(self.pet, self.SIZE, zoom, close=self.hover, look=self.look)))
 
-    def appear(self, pet):
-        self.pet, self.hover = pet, False
+    look = None
+
+    def appear(self, pet, look=None):
+        self.pet, self.look, self.hover = pet, look, False
         ax, ay, aw, ah = self.area
         self.draw(0.1)
         self.resize(self.SIZE, self.SIZE)
@@ -778,7 +781,8 @@ class Buddy(Gtk.Application):
                 self.schedule(1)             # look again in a minute
             else:
                 self.new_pet()
-                self.badge.appear(self.pet)
+                look = self.look() if self.working() else None
+                self.badge.appear(self.pet, look and look._replace(tie=None))
         return False
 
     def dismiss(self):
@@ -1140,17 +1144,65 @@ class Buddy(Gtk.Application):
         loop, fps = P.LOOP[pose], {"walk": 30, "happy": 15}.get(pose, 10)
         count = round(loop * fps)
         n = int(time.monotonic() / loop % 1 * count)
-        if scale != 1.0 or pose == "blink":        # rare, so not worth keeping
-            return to_pixbuf(P.render(self.pet, round(SIZE * scale), pose, n * loop / count, self.outfit()))
-        k = (self.pet, pose, flip, n)
+        look = self.look(pose == "walk" and self.lid is not None) if self.smart else None
+        if scale != 1.0 or pose in ("blink", "yawn"):        # rare, so not worth keeping
+            return to_pixbuf(P.render(self.pet, round(SIZE * scale), pose, n * loop / count, self.outfit(), look))
+        k = (self.pet, pose, flip, n, look)
         if k not in self.frames:
-            pic = to_pixbuf(P.render(self.pet, round(SIZE), pose, n * loop / count, self.outfit()))
+            pic = to_pixbuf(P.render(self.pet, round(SIZE), pose, n * loop / count, self.outfit(), look))
             self.frames[k] = pic.flip(True) if flip else pic
         return self.frames[k]
 
     def draw(self, pose="sit", flip=False, scale=1.0, up=0):
         pic = self.picture(pose, flip, scale)
+        if self.smart and self.lid is not None:
+            if pose == "walk":
+                self.lid = 0                 # it's in the bag
+            else:
+                pic, up = self.at_desk(pic, round(FOOT * scale), round(up)), 0
         self.body.paint(pic, self.x - pic.get_width() / 2, self.floor - pic.get_height() + FOOT * scale - up)
+
+    # ---- work clothes ------------------------------------------------------
+    smart = False                            # dressed for work?
+    lid = None                               # how far the laptop is open, or None when it's put away
+    lid_goal = 0
+
+    def dress(self, kind):
+        """Get ready for an activity: work clothes, and the laptop open, shut or put away."""
+        self.smart = self.working()
+        self.lid_goal = 0 if kind in C.GROUPS["Rest"][1] else 1
+        if kind in C.GROUPS["Play"][1]:
+            self.lid = None
+        elif self.lid is None:
+            self.lid = 0
+
+    def tired(self):
+        """The last hour of the working day."""
+        return self.now().hour >= self.cfg["work"]["to"] - 1
+
+    def look(self, bag=False):
+        outfit = self.outfit()
+        tie = None if outfit == "scarf" else "open" if self.now().weekday() == 4 else "loose" if self.tired() else "neat"
+        return office.Look(tie, self.pet in office.GLASSES and outfit != "shades", bag)
+
+    def at_desk(self, pic, foot, up):
+        """The pet's picture with its laptop in front. The pet may hop, but the desk stays put."""
+        self.lid = min(1, self.lid + 0.2) if self.lid < self.lid_goal else max(self.lid_goal, self.lid - 0.2)
+        # It types for a moment, then stops to read.
+        t = time.monotonic() % 7
+        beat = int(t * 5) % 4 if t < 2 and self.lid == 1 else 0
+        hands = None if up else {1: (1, 0), 3: (0, 1)}.get(beat, (0, 0))
+        k = ("desk", self.pet, round(self.lid, 1), hands)
+        if k not in self.frames:
+            self.frames[k] = to_pixbuf(office.desk(self.pet, SIZE, self.lid, hands))
+        desk = self.frames[k]
+        w, h = pic.get_width(), pic.get_height()
+        both = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, w, h + up)
+        both.fill(0)
+        pic.copy_area(0, 0, w, h, both, 0, 0)
+        x, y = (w - SIZE) // 2, h + up - foot - SIZE + round(FOOT)
+        desk.composite(both, x, y, SIZE, min(SIZE, h + up - y), x, y, 1, 1, GdkPixbuf.InterpType.NEAREST, 255)
+        return both
 
     def draw_ball(self, x, y, spin=0.0):
         n = int(spin / math.tau * 24) % 24
@@ -1164,7 +1216,8 @@ class Buddy(Gtk.Application):
         self.frame += 1
         if self.frame % (2 if happy else 3) == 0 or not self.body.get_visible():
             t = time.monotonic() % 3.7
-            self.draw("happy" if happy else "blink" if t < 0.15 else "sit")
+            sleepy = self.smart and time.monotonic() % 25 < 1.6 and self.tired()
+            self.draw("happy" if happy else "yawn" if sleepy else "blink" if t < 0.15 else "sit")
 
     def say(self, kind, text, scale=1.0, **kw):
         self.event = None
@@ -1256,6 +1309,7 @@ class Buddy(Gtk.Application):
             self.pet = called                # the one whose face was clicked
         else:
             self.new_pet()
+        self.dress(self.opts.kind)
         corner = ax + aw + SIZE / 2          # come and go by the corner where the face waits
         if not stay:
             self.x = corner
@@ -1267,6 +1321,7 @@ class Buddy(Gtk.Application):
             items += 1
             self.last = self.working() and items >= WORK_ITEMS
             kind = self.new_kind()
+            self.dress(kind)
             result = yield from getattr(self, "do_" + kind)(kind)
             self.bubble.hide()
             self.extra.clear()
