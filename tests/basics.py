@@ -36,6 +36,13 @@ for title, topic in (("Document Compressor in RAG", "RAG & search"), ("How to Bu
                      ("Why Database Connection Pools Become the Hidden Bottleneck", None), ("Black Coffee and a List of Three", None),
                      ("10 AI Tools to Make Money While You Sleep", None)):
     check(f"article topic: {title}", C.ai_topic(title) == topic)
+learn = C.Learning(C.Learning.tidy([
+    {"name": "Baking", "words": ["sourdough", "oven + bread"], "tags": ["baking", "../bad"]}, {"name": "Chess"}, {"words": ["x"]}, "junk"]))
+check("unusable learning topics are dropped", learn.names == ["Baking", "Chess"] and learn.tags == ["baking"])
+for title, topic in (("Why Sourdoughs Rise Slowly", "Baking"), ("Bread Without an Oven", "Baking"), ("Choosing an Oven", None),
+                     ("Chess openings explained", "Chess"), ("Introducing our Sourdough Kit", None)):
+    check(f"learning topic: {title}", learn.topic(title) == topic)
+check("no settings, no learning topics", C.Learning.tidy(None) == [])
 check("trivia answers point at an option", all(0 <= i < len(o) for _, o, i in C.TRIVIA))
 many = [puzzles.pattern() for _ in range(5000)]
 check("number patterns have three different answers", all(len(set(o)) == 3 and 0 <= i < 3 for _, o, i, _ in many))

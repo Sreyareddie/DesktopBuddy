@@ -405,6 +405,14 @@ class Library(Gtk.Window):
             for i, name in enumerate(ideas):
                 grid.attach(make_button("+ " + name, lambda n=name: self.add_topic(n)), i % 4, i // 4, 1, 1)
             rows.pack_start(grid, False, False, 0)
+        learn = self.app.cfg["learn"]
+        if learn:
+            rows.pack_start(make_label("Learning: these come first in AI articles", "note"), False, False, 0)
+        for t in learn:
+            row = styled(Gtk.Box(spacing=8 * S), "row")
+            row.pack_start(make_label(t["name"]), True, True, 0)
+            row.pack_end(make_button("Remove", lambda n=t["name"]: (self.app.stop_learning(n), self.open("topics"))), False, False, 0)
+            rows.pack_start(row, False, False, 0)
 
     def friends_page(self, box, rows):
         app, got = self.app, self.app.progress
@@ -631,7 +639,7 @@ class Buddy(Gtk.Application):
     def __init__(self, opts):
         super().__init__(application_id="local.desktopbuddy.app")
         self.opts = opts
-        self.cfg = {"minutes": 20, "off": [], "topics": [], "sound": False, "outfit": "season",
+        self.cfg = {"minutes": 20, "off": [], "topics": [], "learn": [], "sound": False, "outfit": "season",
                     "work": {"on": False, "from": 9, "to": 17}}
         try:
             with open(SETTINGS) as f:
@@ -639,6 +647,7 @@ class Buddy(Gtk.Application):
             self.cfg["minutes"] = max(1, int(saved.get("minutes", 20)))
             self.cfg["off"] = [k for k in saved.get("off", []) if k in C.KINDS]
             self.cfg["topics"] = [str(t)[:40] for t in saved.get("topics", [])][:10]
+            self.cfg["learn"] = C.Learning.tidy(saved.get("learn"))
             self.cfg["sound"] = saved.get("sound") is True
             if saved.get("outfit") in {"none", *UNLOCKS}:
                 self.cfg["outfit"] = saved["outfit"]
@@ -657,6 +666,7 @@ class Buddy(Gtk.Application):
             pass
         self.feeds, self.bag = C.Feeds(FOUND), C.Bag(HISTORY)
         self.feeds.wanted = self.cfg["topics"]
+        self.feeds.learning = C.Learning(self.cfg["learn"])
         self.pet, self.script, self.timer = None, None, 0
         self.event, self.panel = None, None
         self.frame, self.frames = 0, {}
@@ -914,6 +924,12 @@ class Buddy(Gtk.Application):
             self.saved.append({"when": time.strftime("%-d %b"), **item})
         self.write(SAVED, self.saved)
         return self.is_saved(item)
+
+    def stop_learning(self, name):
+        self.cfg["learn"] = [t for t in self.cfg["learn"] if t["name"] != name]
+        self.feeds.learning = C.Learning(self.cfg["learn"])
+        self.feeds.news = [i for i in self.feeds.news if not i[-1].startswith(name + " · ")]
+        self.save()
 
     def topics_changed(self):
         self.save()
@@ -1373,10 +1389,19 @@ class Buddy(Gtk.Application):
     def do_news(self, kind):
         if not self.feeds.news:
             return (yield from self.read(kind, "I couldn't fetch any articles. Maybe we're offline?"))
-        # Articles on something exact, like agents or RAG, come before ones about AI in general.
-        rest = [i for i in self.feeds.news if i[-1].startswith("AI · ")]
-        exact = [i for i in self.feeds.news if i not in rest]
-        return (yield from self.link(kind, self.bag.pick(kind, exact, rest)))
+        return (yield from self.link(kind, self.bag.pick(kind, *self.reading_order())))
+
+    def reading_order(self):
+        """Articles in lists, best first: what the person is learning, then exact AI topics, then AI in general."""
+        names, by_topic = random.sample(self.feeds.learning.names, len(self.feeds.learning.names)), {}
+        for i in self.feeds.news:
+            by_topic.setdefault(i[-1].split(" · ")[0], []).append(i)
+        out = []
+        for name in names:                   # in a random order, so every topic gets its turn
+            mine = by_topic.pop(name, [])
+            out += [[i for i in mine if not i[-1].endswith(C.MEDIUM)], [i for i in mine if i[-1].endswith(C.MEDIUM)]]
+        rest = by_topic.pop("AI", [])
+        return out + [[i for items in by_topic.values() for i in items], rest]
 
     def do_ai(self, kind):
         if not self.feeds.ai:

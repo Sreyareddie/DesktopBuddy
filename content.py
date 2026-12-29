@@ -619,6 +619,33 @@ ARTICLE_SITES = (   # edited publications, most of them on Medium, and how many 
     ("Latent Space", "https://www.latent.space/feed", 14),
     ("KDnuggets", "https://www.kdnuggets.com/feed", 14),
 )
+MEDIUM = "Medium"            # its topic pages, where anyone can post, so other sites come first
+LEARNING_SITES = (   # good engineering blogs, read only for the person's own learning topics
+    ("LangChain", "https://www.langchain.com/blog/rss.xml", 120),
+    ("Hugging Face", "https://huggingface.co/blog/feed.xml", 90),
+    ("Hamel Husain", "https://hamel.dev/index.xml", 365),
+    ("Eugene Yan", "https://eugeneyan.com/rss/", 365),
+    ("GitHub", "https://github.blog/engineering/feed/", 90),
+    ("Sourcegraph", "https://sourcegraph.com/blog/rss.xml", 200),
+    ("Embrace The Red", "https://embracethered.com/blog/index.xml", 365),
+    ("Trail of Bits", "https://blog.trailofbits.com/feed/", 150),
+    ("Martin Fowler", "https://martinfowler.com/feed.atom", 150),
+    ("Microservices.io", "https://microservices.io/feed.xml", 200),
+    ("ByteByteGo", "https://blog.bytebytego.com/feed", 90),
+    ("InfoQ", "https://feed.infoq.com/", 30),
+    ("ITNEXT", "https://itnext.io/feed", 30),
+    ("The New Stack", "https://thenewstack.io/feed/", 30),
+    ("Google Testing", "https://testing.googleblog.com/feeds/posts/default", 365),
+    ("Neo4j", "https://neo4j.com/blog/feed/", 90),
+    ("HashiCorp", "https://www.hashicorp.com/blog/feed.xml", 90),
+    ("Cloudflare", "https://blog.cloudflare.com/rss/", 60),
+    ("AWS Architecture", "https://aws.amazon.com/blogs/architecture/feed/", 90),
+    ("AWS Compute", "https://aws.amazon.com/blogs/compute/feed/", 90),
+    ("AWS Containers", "https://aws.amazon.com/blogs/containers/feed/", 90),
+    ("AWS Database", "https://aws.amazon.com/blogs/database/feed/", 90),
+    ("AWS DevOps", "https://aws.amazon.com/blogs/devops/feed/", 90),
+    ("AWS Machine Learning", "https://aws.amazon.com/blogs/machine-learning/feed/", 60),
+)
 AI_TOPICS = tuple((name, re.compile(words, re.I)) for name, words in (   # the first match wins
     ("RAG & search", r"\bRAG\b|retrieval|\bvector (?:search|database|store|db)|knowledge graph|rerank"),
     ("Coding with AI", r"claude code|\bcodex\b|copilot|\bcursor\b|vibe.?cod|\bAI (?:coding|code)\b|coding agent"),
@@ -636,6 +663,43 @@ HYPE = re.compile(
     r"\bcertif|\bexam\b|development company|\bvs\.? .*(?:suite|antivirus)|\[AINews\]|#\w+|changed? my life|\bstocks?\b|trading", re.I)
 
 
+NOT_A_LESSON = re.compile(     # company news, adverts and job posts
+    r"newsletter|\braises\b|\bseries [A-E]\b|^(?:introducing|announcing)\b|available|now supports|webinar|top sessions|\bjobs? in\b|"
+    r"\btop \d+ .*compan", re.I)
+
+
+class Learning:
+    """What the person wants to learn: [{"name", "words", "tags"}], where the first topic that fits a title wins.
+
+    A title fits when it has any of the words. "agent + sandbox" needs both. Tags are Medium topic pages to read too.
+    """
+
+    def __init__(self, topics=()):
+        self.topics = [(t["name"], [[self.whole(w) for w in words.split("+")] for words in t["words"]]) for t in topics]
+        self.names = [name for name, _ in self.topics]
+        self.tags = list(dict.fromkeys(tag for t in topics for tag in t["tags"]))
+
+    @staticmethod
+    def tidy(saved):
+        """Topics from the settings file, without anything unusable."""
+        out = []
+        for t in saved if isinstance(saved, list) else []:
+            if isinstance(t, dict) and str(t.get("name", "")).strip():
+                words, tags = ([str(i).strip() for i in t.get(k) or [] if str(i).strip(" +")] for k in ("words", "tags"))
+                out.append({"name": str(t["name"]).strip()[:40], "words": words or [str(t["name"]).strip()],
+                            "tags": [i.lower() for i in tags if re.fullmatch(r"[A-Za-z0-9-]+", i)]})
+        return out[:20]
+
+    @staticmethod
+    def whole(words):
+        return re.compile(r"\b" + r"[\s-]+".join(re.escape(w) for w in words.split()) + r"(?:s|es)?\b", re.I)
+
+    def topic(self, title):
+        if HYPE.search(title) or NOT_A_LESSON.search(title):
+            return None
+        return next((name for name, ways in self.topics if any(all(w.search(title) for w in way) for way in ways)), None)
+
+
 def ai_topic(title):
     """Which AI topic an article is about, or None if it isn't, or if it's hype."""
     if HYPE.search(title):
@@ -643,13 +707,17 @@ def ai_topic(title):
     return next((name for name, words in AI_TOPICS if words.search(title)), None)
 
 
-def get_articles():
-    """In-depth articles about AI, as (title, link, "topic · publication")."""
+def get_articles(learning=Learning()):
+    """In-depth articles about AI and what the person is learning, as (title, link, "topic · publication")."""
     def site(source):
         name, url, days = source
-        found = [(t, u.split("?source=")[0], ai_topic(t)) for t, u, age in feed(url) if age <= days and 20 < len(t) < 180]
+        about = learning.topic if source not in ARTICLE_SITES else lambda title: learning.topic(title) or ai_topic(title)
+        found = [(t, u.split("?source=")[0], about(t)) for t, u, age in feed(url) if age <= days and 20 < len(t) < 180]
         return [(t, u, f"{topic} · {name}") for t, u, topic in found if topic and nice(t)][:12]
-    articles = [i for group in in_parallel(site, ARTICLE_SITES, 4) for i in group]
+    sites = list(ARTICLE_SITES)
+    if learning.names:
+        sites += [*LEARNING_SITES, *((MEDIUM, f"https://medium.com/feed/tag/{tag}", 30) for tag in learning.tags)]
+    articles = [i for group in in_parallel(site, sites, 6) for i in group]
     return list({key(i): i for i in articles}.values())
 
 
@@ -901,6 +969,7 @@ class Feeds:
         self.news, self.ai, self.news_at, self.articles_at = [], [], 0, 0
         self.today, self.today_on = [], None
         self.wanted, self.by_topic, self.topics_busy = [], {}, False
+        self.learning = Learning()
         self.pool, self.got = {}, {}         # saved items, and the day each source last worked
         try:
             with open(path) as f:
@@ -962,7 +1031,7 @@ class Feeds:
         def articles():
             if time.time() - self.articles_at > 2 * 3600:
                 self.articles_at = time.time()
-                self.news = get_articles() or self.news
+                self.news = get_articles(self.learning) or self.news
 
         def today():
             if self.today_on != day:
@@ -1042,9 +1111,10 @@ class Bag:
         except (OSError, TypeError, ValueError, AttributeError):
             pass
 
-    def pick(self, name, online, backup=()):
+    def pick(self, name, *lists):
+        """Something new from the first list that has it."""
         used = self.used.setdefault(name, [])
-        lists = [list(online), list(backup)]
+        lists = [list(items) for items in lists]
         for _ in range(2):
             seen = set(used)
             fresh = next((f for f in ([i for i in items if key(i) not in seen] for items in lists) if f), None)

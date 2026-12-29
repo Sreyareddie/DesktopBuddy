@@ -28,6 +28,15 @@ def script():
     a.library.entry.activate()
     a.library.add_topic("REACT JS")
     check("topics are tidied, saved and not doubled", saved("SETTINGS")["topics"] == ["react js"])
+    a.cfg["learn"] = [{"name": n, "words": [n], "tags": []} for n in ("Chess", "Baking")]
+    a.feeds.learning = B.C.Learning(a.cfg["learn"])
+    a.feeds.news = [(n, "https://example.com", n) for n in ("AI · X", "LLMs · X", "Chess · Medium", "Baking · X", "Chess · X")]
+    order = [i[0] for items in a.reading_order() for i in items]
+    check("learning topics come first, general AI last", {*order[:3]} == {"Chess · X", "Chess · Medium", "Baking · X"}
+          and order[3:] == ["LLMs · X", "AI · X"] and order.index("Chess · X") < order.index("Chess · Medium"))
+    a.show_library("topics")
+    a.stop_learning("Chess")
+    check("a learning topic can be removed", [t["name"] for t in saved("SETTINGS")["learn"]] == ["Baking"] and len(a.feeds.news) == 3)
     a.earn(hearts=5)
     check("five hearts unlock the bow", "bow" in a.flash)
     a.show_library("friends")

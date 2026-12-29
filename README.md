@@ -75,24 +75,41 @@ Work mode keeps pets out of the way on weekdays, during hours you choose. It's o
 
 At work, pets wear a tie and bring a laptop and something of their own. They loosen up in the last hour, and skip the tie on Fridays.
 
+## Learning topics
+
+Learning something? Add it to `settings.json` while the app is closed, and AI articles will start with it:
+
+```json
+"learn": [
+  {"name": "Databases", "words": ["postgres", "sql", "index + query"], "tags": ["postgresql"]}
+]
+```
+
+- **words:** an article fits if its title has any of these. `index + query` needs both.
+- **tags:** Medium topic pages to read as well. Anyone can post there, so other sites come first.
+- If an article fits several topics, the first one in the list gets it.
+
+**My topics** shows the list, and you can remove topics there.
+
 ## Your data
 
 There is no account. Your settings, saved items and progress stay in files in the app's folder:
 
 | File | What it holds |
 |---|---|
-| `settings.json` | Settings and topics |
+| `settings.json` | Settings, topics and learning topics |
 | `saved.json` | Starred items |
 | `progress.json` | Hearts, breaks and puzzles |
 | `history.json` | What you've already seen. Delete it to start fresh |
 | `found.json` | Items downloaded so far |
 
-The app goes online to fetch new items. If you add topics, they are sent to Google News as searches.
+The app goes online to fetch new items. If you add topics, they are sent to Google News as searches. Learning topics are matched on your computer, and only their `tags` are requested from Medium.
 
 ## Where the content comes from
 
 - **AI news:** TechCrunch, The Verge, Ars Technica, OpenAI, Google, Hugging Face and Hacker News
 - **AI articles:** Medium publications such as Towards AI, Data Science Collective, AI Advances and Level Up Coding, plus Towards Data Science, Machine Learning Mastery, Sebastian Raschka, Simon Willison, Latent Space and KDnuggets. Only titles about agents, RAG, prompts, LLMs, coding with AI, machine learning or AI in general get through
+- **Learning topics:** also engineering blogs such as LangChain, GitHub, Hugging Face, AWS, Martin Fowler, ByteByteGo, InfoQ and Google Testing, plus the Medium topic pages you choose
 - **Other news:** ScienceDaily, Spaceflight News, and Google News for your topics
 - **Facts and words:** Wikipedia, Wiktionary and catfact.ninja
 - **Puzzles and laughs:** Open Trivia DB, icanhazdadjoke, nkilm/riddles-api, Hypersniper/riddles_v1, tasksource/wouldyourather and itsbrunodev/party-game-sentences
