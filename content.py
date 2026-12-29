@@ -632,7 +632,7 @@ class Story(NamedTuple):
         """Smaller is better: today's before older ones, and within a day the biggest first."""
         age = self.age()
         reports = self.sites - (self.points > 0)          # Hacker News links to things, so its points count instead
-        return (0 if age < 1 else 1 if age < 3 else 2, -(reports + min(self.points / 600, 2) + 3 * self.major), age)
+        return (0 if age < 1 else 1 if age < 3 else 2, -(reports + min(self.points / 600, 2) + 3 * self.major), -self.at)
 
 
 def gist(title):

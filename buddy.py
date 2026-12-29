@@ -98,8 +98,24 @@ window {{ background: transparent; }}
 .card button.right, .card button.right:disabled {{ background: #CFEFD9; }}
 .card button.wrong, .card button.wrong:disabled {{ background: #FBD8D6; }}
 .card button:disabled label {{ color: {INK}; }}
-.card button.time.on {{ background: {INK}; }}
-.card button.time.on label {{ color: #FFFFFF; }}
+.card label.title {{ font-weight: bold; }}
+.card .settings {{ background: #FAF8FC; border-radius: {16*S}px; padding: {2*S}px {14*S}px; }}
+.card .setting {{ padding: {8*S}px 0; border-top: {S}px solid #ECE7F0; }}
+.card .setting.first {{ border-top-width: 0; }}
+.card .stepper {{ background: #FFFFFF; border: {S}px solid #E3DCE9; border-radius: {14*S}px; padding: {2*S}px; }}
+.card .stepper label {{ font-size: {14*S}px; }}
+.card button.time {{ background: transparent; border-radius: {11*S}px; padding: {4*S}px {12*S}px; }}
+.card button.time:hover {{ background: #F0EAF4; }}
+.card button.time.on, .card button.tile.main {{ background: {INK}; }}
+.card button.time.on label, .card button.tile.main label {{ color: #FFFFFF; }}
+.card button.tile {{ padding: {10*S}px {8*S}px; }}
+.card button.tile.main:hover {{ background: #4A3E55; }}
+.card button.kind {{ background: #FFFFFF; border: {S}px solid #E3DCE9; padding: {5*S}px {6*S}px; border-radius: {12*S}px; }}
+.card button.kind:hover {{ background: #F5F1F8; }}
+.card button.kind label {{ font-size: {13*S}px; font-weight: normal; color: #8A8094; }}
+.card button.kind.on label {{ font-weight: bold; color: {INK}; }}
+.card button.plain {{ background: transparent; }}
+.card button.plain:hover {{ background: #FBE4E2; }}
 .card button.switch {{ background: transparent; padding: {4*S}px {6*S}px; border-radius: {10*S}px; }}
 .card button.switch:hover {{ background: #F5F1F8; }}
 .card button.switch label {{ font-weight: normal; }}
@@ -135,6 +151,8 @@ window.library {{ background: #FFFFFF; }}
 .card button.go.g{i} label {{ color: #FFFFFF; }}
 .card button.go.g{i}:hover {{ background: {P.mix_hex(colour, "#000000", 0.14)}; }}
 .card button.pick.g{i} {{ background: {tint(colour, 0.86)}; }}
+.card button.kind.on.g{i} {{ background: {tint(colour, 0.84)}; border-color: {tint(colour, 0.45)}; }}
+.card button.kind.on.g{i}:hover {{ background: {tint(colour, 0.74)}; }}
 .card button.pick.g{i}:hover {{ background: {tint(colour, 0.7)}; }}
 """
     for pet, k in P.PETS.items():
@@ -1077,86 +1095,151 @@ class Buddy(Gtk.Application):
             self.send("bubble")
         return True
 
-    def work_row(self):
-        """Work mode in the settings: a switch, and the hours it covers."""
-        work, blue = self.cfg["work"], C.GROUPS["Read"][0]
+    # ---- settings ----------------------------------------------------------
+    def next_visit(self):
+        """One line on what the pets are up to."""
+        if self.script:
+            return f"{P.PETS[self.pet]['name']} is visiting"
+        if self.badge.pet:
+            return f"{P.PETS[self.badge.pet]['name']} is waiting in the corner"
+        left = max(1, math.ceil(((self.due_at or 0) - time.monotonic()) / 60))
+        return ("Paused, back" if self.paused_until > time.monotonic() else "Next visit") + f" in {some(left, 'minute')}"
 
-        def changed():
-            self.save()
+    @staticmethod
+    def setting(title, note, *controls):
+        """A row in the settings: what it is on the left, how to change it on the right."""
+        row = styled(Gtk.Box(spacing=8 * S), "setting")
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        words.pack_start(make_label(title, "title"), False, False, 0)
+        words.pack_start(make_label(note, "note", width=44), False, False, 0)
+        row.pack_start(words, True, True, 0)
+        for w in controls:
+            w.set_valign(Gtk.Align.CENTER)
+            row.pack_start(w, False, False, 0)
+        return row
+
+    @staticmethod
+    def switch(get, flip):
+        def show():
+            pic.set_from_pixbuf(switch_picture(get(), C.GROUPS["Read"][0]).get_pixbuf())
+
+        def clicked(_b):
+            flip()
             show()
-            if self.script is None and not self.badge.pet and self.timer:
+        pic, b = Gtk.Image(), styled(Gtk.Button(), "switch")
+        b.set_can_focus(False)
+        b.add(pic)
+        b.connect("clicked", clicked)
+        show()
+        return b
+
+    @staticmethod
+    def hour(get, move):
+        """An hour with − and + beside it."""
+        def show():
+            h = get()
+            label.set_text(f"{h % 12 or 12} {'am' if h % 24 < 12 else 'pm'}")
+
+        def step(by):
+            move(by)
+            show()
+        label, box = Gtk.Label(width_chars=5), styled(Gtk.Box(), "stepper")
+        for w in (make_button("−", lambda: step(-1), "round"), label, make_button("+", lambda: step(1), "round")):
+            box.pack_start(w, False, False, 0)
+        show()
+        return box
+
+    def settings_rows(self):
+        cfg, work, off = self.cfg, self.cfg["work"], self.cfg["off"]
+
+        def reschedule():
+            self.save()
+            if self.script is None and not self.badge.pet and self.timer and self.paused_until < time.monotonic():
                 self.schedule(self.gap())
+            self.status.set_text(self.next_visit())
 
-        def flip():
+        def set_minutes(m):
+            cfg["minutes"] = m
+            show_minutes()
+            reschedule()
+
+        def show_minutes():
+            for m, b in times.items():
+                ctx = b.get_style_context()
+                (ctx.add_class if m == cfg["minutes"] else ctx.remove_class)("on")
+
+        def flip_work():
             work["on"] = not work["on"]
-            changed()
+            reschedule()
 
-        def move(end, by):
+        def move_work(end, by):
             new = {**work, end: work[end] + by}
             if 0 <= new["from"] < new["to"] <= 24:
                 work.update(new)
-                changed()
+                reschedule()
 
-        def show():
-            pic.set_from_pixbuf(switch_picture(work["on"], blue).get_pixbuf())
-            for end, label in hours.items():
-                h = work[end]
-                label.set_text(f"{h % 12 or 12} {'am' if h % 24 < 12 else 'pm'}")
-
-        pic, hours = switch_picture(work["on"], blue), {}
-        switch = styled(Gtk.Button(), "switch")
-        switch.set_can_focus(False)
-        line = Gtk.Box(spacing=10 * S)
-        line.pack_start(Gtk.Label(label="Work mode"), False, False, 0)
-        line.pack_start(pic, False, False, 0)
-        switch.add(line)
-        switch.connect("clicked", lambda _b: flip())
-        self.work_switch = switch
-        row = Gtk.Box(spacing=4 * S)
-        row.pack_start(switch, False, False, 0)
-        for end, words in (("from", "Weekdays"), ("to", "to")):
-            hours[end] = Gtk.Label(width_chars=5)
-            row.pack_start(styled(Gtk.Label(label=words), "note"), False, False, 4 * S)
-            row.pack_start(make_button("−", lambda e=end: move(e, -1), "round"), False, False, 0)
-            row.pack_start(hours[end], False, False, 0)
-            row.pack_start(make_button("+", lambda e=end: move(e, 1), "round"), False, False, 0)
-        show()
-        both = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2 * S)
-        both.pack_start(row, False, False, 0)
-        both.pack_start(make_label("At work: news, facts and rest breaks only, hourly at most, two at a time.", "note"),
-                        False, False, 0)
-        return both
-
-    def brief_row(self):
-        """When the AI brief comes, and whether big news may show up in between."""
-        def move(by):
-            self.cfg["brief"] = min(max(self.cfg["brief"] + by, 0), 23)
-            show()
-
-        def flip():
-            self.cfg["alerts"] = not self.cfg["alerts"]
-            show()
-
-        def show():
-            h = self.cfg["brief"]
-            hour.set_text(f"{h % 12 or 12} {'am' if h < 12 else 'pm'}")
-            pic.set_from_pixbuf(switch_picture(self.cfg["alerts"], C.GROUPS["Read"][0]).get_pixbuf())
+        def flip_brief():
+            (off.remove if "brief" in off else off.append)("brief")
             self.save()
-        hour, pic, row = Gtk.Label(width_chars=5), Gtk.Image(), Gtk.Box(spacing=4 * S)
-        row.pack_start(Gtk.Label(label="AI brief, weekdays at", margin_start=6 * S, margin_end=4 * S), False, False, 0)
-        row.pack_start(make_button("−", lambda: move(-1), "round"), False, False, 0)
-        row.pack_start(hour, False, False, 0)
-        row.pack_start(make_button("+", lambda: move(1), "round"), False, False, 0)
-        line = Gtk.Box(spacing=10 * S)
-        line.pack_start(Gtk.Label(label="Big news alerts"), False, False, 0)
-        line.pack_start(pic, False, False, 0)
-        self.alert_switch = styled(Gtk.Button(), "switch")
-        self.alert_switch.set_can_focus(False)
-        self.alert_switch.add(line)
-        self.alert_switch.connect("clicked", lambda _b: flip())
-        row.pack_end(self.alert_switch, False, False, 0)
+
+        def move_brief(by):
+            cfg["brief"] = min(max(cfg["brief"] + by, 0), 23)
+            self.save()
+
+        def flip(name):
+            cfg[name] = not cfg[name]
+            self.save()
+
+        def flip_sound():
+            flip("sound")
+            if self.pet:
+                self.sound()
+        times = {m: make_button(str(m), lambda m=m: set_minutes(m), "time") for m in (10, 20, 30, 60)}
+        minutes = styled(Gtk.Box(), "stepper")
+        for b in times.values():
+            minutes.pack_start(b, False, False, 0)
+        show_minutes()
+        self.work_switch = self.switch(lambda: work["on"], flip_work)
+        self.brief_switch = self.switch(lambda: "brief" not in off, flip_brief)
+        self.alert_switch = self.switch(lambda: cfg["alerts"], lambda: flip("alerts"))
+        self.sound_switch = self.switch(lambda: cfg["sound"], flip_sound)
+        return (
+            self.setting("Visits", "Minutes between them", minutes),
+            self.setting("Work mode", "Weekdays: fewer visits, no games",
+                         self.hour(lambda: work["from"], lambda by: move_work("from", by)), Gtk.Label(label="to"),
+                         self.hour(lambda: work["to"], lambda by: move_work("to", by)), self.work_switch),
+            self.setting("AI brief", "The day's top stories, on weekdays", self.hour(lambda: cfg["brief"], move_brief), self.brief_switch),
+            self.setting("Big news alerts", "Major AI news, twice a day at most", self.alert_switch),
+            self.setting("Sounds", "A little hello from each pet", self.sound_switch))
+
+    def kind_chips(self, number, name, kinds):
+        """One group of things pets bring, each a chip to switch on or off."""
+        off, chips = self.cfg["off"], {}
+
+        def show():
+            for kind, b in chips.items():
+                ctx = b.get_style_context()
+                (ctx.remove_class if kind in off else ctx.add_class)("on")
+
+        def toggle(kind):
+            if kind in off:
+                off.remove(kind)
+            elif any(k not in off for k in C.KINDS if k not in (kind, "brief")):      # always leave one on
+                off.append(kind)
+            show()
+            self.save()
+        box, side = Gtk.Box(spacing=12 * S), Gtk.Box()
+        side.set_size_request(124 * S, -1)
+        side.pack_start(styled(Gtk.Label(label=name, valign=Gtk.Align.START, margin_top=2 * S), "chip", f"g{number}"), False, False, 0)
+        box.pack_start(side, False, False, 0)
+        grid = Gtk.Grid(column_spacing=6 * S, row_spacing=6 * S, column_homogeneous=True)
+        for n, kind in enumerate(kinds):
+            chips[kind] = make_button(C.KINDS[kind], lambda k=kind: toggle(k), "kind", f"g{number}")
+            chips[kind].set_hexpand(True)
+            grid.attach(chips[kind], n % 4, n // 4, 1, 1)
+        box.pack_start(grid, True, True, 0)
         show()
-        return row
+        return box
 
     def show_panel(self):
         if self.panel:
@@ -1164,66 +1247,36 @@ class Buddy(Gtk.Application):
             self.panel = None
             return
         w = self.panel = Popup()
-        box = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12 * S), "card")
+        box = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14 * S), "card", "panel")
 
-        top = Gtk.Box(spacing=4 * S)
-        top.pack_start(make_label("Desktop Buddy", "head"), False, False, 0)
-        top.pack_end(make_button("×", self.show_panel, "round"), False, False, 0)
-        for pet in reversed(P.PETS):
-            face = Gtk.Image.new_from_pixbuf(to_pixbuf(P.face(pet, 27 * S)))
-            top.pack_end(face, False, False, 0)
+        top = Gtk.Box(spacing=10 * S)
+        pet = self.badge.pet or self.pet or "dog"
+        top.pack_start(Gtk.Image.new_from_pixbuf(to_pixbuf(P.face(pet, 44 * S))), False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        words.pack_start(make_label("Desktop Buddy", "head"), False, False, 0)
+        self.status = make_label(self.next_visit(), "note")
+        words.pack_start(self.status, False, False, 0)
+        top.pack_start(words, True, True, 0)
+        close = make_button("×", self.show_panel, "round")
+        close.set_valign(Gtk.Align.START)
+        top.pack_end(close, False, False, 0)
         box.pack_start(top, False, False, 0)
 
-        row, times = Gtk.Box(spacing=6 * S), {}
-
-        def set_minutes(m):
-            self.cfg["minutes"] = m
-            self.save()
-            if self.script is None and not self.badge.pet:
-                self.schedule(self.gap())
-            show_minutes()
-
-        def show_minutes():
-            for m, b in times.items():
-                ctx = b.get_style_context()
-                (ctx.add_class if m == self.cfg["minutes"] else ctx.remove_class)("on")
-        row.pack_start(make_label("Visit me every"), False, False, 0)
-        for m in (10, 20, 30, 60):
-            times[m] = make_button(f"{m} min", lambda m=m: set_minutes(m), "time")
-            row.pack_start(times[m], False, False, 0)
-        show_minutes()
+        saved = f"Saved ({len(self.saved)})" if self.saved else "Saved"
+        row = Gtk.Box(spacing=8 * S, homogeneous=True)
+        for words, page in (("▶  Play now", "play"), (f"★  {saved}", "saved"), ("✎  My topics", "topics"), ("♥  Friends", "friends")):
+            row.pack_start(make_button(words, lambda p=page: self.show_library(p), "tile", "main" if page == "play" else None),
+                           True, True, 0)
         box.pack_start(row, False, False, 0)
-        box.pack_start(self.work_row(), False, False, 0)
-        box.pack_start(self.brief_row(), False, False, 0)
 
-        def toggle(kind, pic, colour):
-            off = self.cfg["off"]
-            if kind in off:
-                off.remove(kind)
-            elif len(off) < len(C.KINDS) - 1:      # always leave one on
-                off.append(kind)
-            pic.set_from_pixbuf(switch_picture(kind not in off, colour).get_pixbuf())
-            self.save()
+        rows = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "settings")
+        for i, row in enumerate(self.settings_rows()):
+            rows.pack_start(styled(row, "first" if not i else None), False, False, 0)
+        box.pack_start(rows, False, False, 0)
 
-        grid = Gtk.Grid(column_spacing=22 * S, row_spacing=12 * S, column_homogeneous=True)
-        for i, (name, (colour, kinds)) in enumerate(C.GROUPS.items()):
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2 * S)
-            chip = styled(Gtk.Label(label=name), "chip", f"g{i}")
-            chip.set_halign(Gtk.Align.START)
-            chip.set_margin_bottom(4 * S)
-            col.pack_start(chip, False, False, 0)
-            for kind in kinds:
-                line = Gtk.Box(spacing=16 * S)
-                pic = switch_picture(kind not in self.cfg["off"], colour)
-                line.pack_start(Gtk.Label(label=C.KINDS[kind]), False, False, 0)
-                line.pack_end(pic, False, False, 0)
-                b = styled(Gtk.Button(), "switch")
-                b.set_can_focus(False)
-                b.add(line)
-                b.connect("clicked", lambda _b, a=(kind, pic, colour): toggle(*a))
-                col.pack_start(b, False, False, 0)
-            grid.attach(col, i % 2, i // 2, 1, 1)
-        box.pack_start(grid, False, False, 0)
+        box.pack_start(make_label("What pets bring", "title"), False, False, 0)
+        for i, (name, (_, kinds)) in enumerate(C.GROUPS.items()):
+            box.pack_start(self.kind_chips(i, name, [k for k in kinds if k != "brief"]), False, False, 0)
 
         def pause():
             self.show_panel()
@@ -1235,26 +1288,8 @@ class Buddy(Gtk.Application):
                 self.pausing = True
                 self.send(BYE)
         row = Gtk.Box(spacing=8 * S)
-        row.pack_start(styled(make_button("▶ Play now", lambda: self.show_library("play")), "time", "on"), False, False, 0)
-        row.pack_start(make_button(f"★ Saved ({len(self.saved)})", lambda: self.show_library("saved")), False, False, 0)
-        row.pack_start(make_button("My topics", lambda: self.show_library("topics")), False, False, 0)
-        row.pack_start(make_button("♥ Friends", lambda: self.show_library("friends")), False, False, 0)
-
-        def flip_sound():
-            self.cfg["sound"] = not self.cfg["sound"]
-            self.save()
-            speaker.get_child().set_text(sound_words())
-            if self.pet:
-                self.sound()
-
-        def sound_words():
-            return "Sounds: on" if self.cfg["sound"] else "Sounds: off"
-        speaker = make_button(sound_words(), flip_sound)
-        row.pack_end(speaker, False, False, 0)
-        box.pack_start(row, False, False, 0)
-        row = Gtk.Box(spacing=8 * S)
         row.pack_start(make_button("Pause for 1 hour", pause), False, False, 0)
-        row.pack_end(make_button("Quit", self.quit), False, False, 0)
+        row.pack_end(make_button("Quit", self.quit, "plain"), False, False, 0)
         box.pack_start(row, False, False, 0)
         w.add(box)
         w.show_all()
