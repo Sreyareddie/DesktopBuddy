@@ -1084,6 +1084,118 @@ def flies(w, h, scale, spots, tongue, t):
     return to_image(surface)
 
 
+def wool(size, spin=0.0):
+    """The cat's ball of yarn."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    c = cairo.Context(surface)
+    c.scale(size / 40, size / 40)
+    p = Pen(c, "#93304F")
+    p.oval(20, 20, 17, 17, "#F07F9E", outline=3)
+    c.translate(20, 20)
+    c.rotate(spin)
+    for d in (-9, -1, 7):
+        p.curve(-13, d, 0, d - 8, 13, d + 2, 2.2, "#B84A6C")
+    p.curve(-6, 13, 4, 4, 2, -14, 2.2, "#B84A6C")
+    return to_image(surface)
+
+
+def board(w, h, scale):
+    """An empty see-through picture for a game, with a pen to draw on it."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    c = cairo.Context(surface)
+    c.scale(scale, scale)
+    return surface, c, Pen(c, "#3B3447")
+
+
+def carrots(w, h, scale, spots):
+    """Falling carrots, as (x, y, turn)."""
+    surface, c, p = board(w, h, scale)
+    p.line = rgb("#A3521B")
+    for x, y, turn in spots:
+        c.save()
+        c.translate(x / scale, y / scale)
+        c.rotate(turn)
+        c.scale(1.2, 1.2)
+        for dx in (-5, 0, 5):
+            p.limb_plain(dx * 0.4, -11, dx, -22, 4, "#5DAE55")
+        p.blob([(-8, -11), (0, -14), (8, -11), (5, 6), (0, 17), (-5, 6)], "#FF9A45", 3)
+        for y0, x0 in ((-5, -5), (2, 1)):
+            p.limb_plain(x0, y0, x0 + 4, y0, 1.8, "#D8752A")
+        c.restore()
+    return to_image(surface)
+
+
+def ice(w, h, scale, target=None, arrow=None):
+    """A strip of ice with a target on it, or just the arrow that shows where a slide would end."""
+    surface, c, p = board(w, h, scale)
+    wide, floor = w / scale, h / scale
+    if target is not None:
+        p.line = rgb("#7FB4D3")
+        p.oval(wide / 2, floor - 9, wide / 2 - 4, 8, "#CDEBFA", outline=2.5)
+        for rx, colour in ((36, "#E2596B"), (24, "#FFFFFF"), (11, "#E2596B")):
+            p.oval(target / scale, floor - 9, rx, rx * 0.17, colour, outline=0, shade=False)
+    if arrow is not None:
+        x, y = arrow / scale, floor - 24
+        p.line = rgb("#33293D")
+        c.move_to(x, y)
+        for dx, dy in ((-14, -18), (-6, -18), (-6, -36), (6, -36), (6, -18), (14, -18)):
+            c.line_to(x + dx, y + dy)
+        c.close_path()
+        p.finish("#FFC24B", 3)
+    return to_image(surface)
+
+
+STALK = 23                  # how tall one piece of the panda's tower is
+
+
+def tower(w, h, scale, pieces, loose=None):
+    """A stack of bamboo, from the ground up. Pieces are (middle, width), and a loose one also has a height."""
+    surface, c, p = board(w, h, scale)
+    p.line = rgb("#3F7A2C")
+    floor = h / scale - 4
+    for x, wide, y in [(x, wide, floor - (i + 1) * STALK) for i, (x, wide) in enumerate(pieces)] + ([loose] if loose else []):
+        office.box(p, x - wide / 2, y, wide, STALK - 2, min(7, wide / 2), "#8CC65E", 3)
+        for k in (0.3, 0.7):
+            if wide > 26:
+                p.limb_plain(x + (k - 0.5) * wide, y + 3, x + (k - 0.5) * wide, y + STALK - 5, 2.6, "#5C9C40")
+    return to_image(surface)
+
+
+def track(w, h, scale, snail, finish, beat):
+    """The race: a snail, the finish flag, and a ring that closes on a dot with every beat (from 0 to 1)."""
+    surface, c, p = board(w, h, scale)
+    wide, floor = w / scale, h / scale
+    x = finish / scale
+    p.limb(x, floor - 4, x, floor - 74, 3, "#D9CFE1")
+    for i in range(4):
+        for j in range(3):
+            c.rectangle(x + 2 + i * 10, floor - 76 + j * 10, 10, 10)
+            c.set_source_rgb(*rgb("#33293D" if (i + j) % 2 else WHITE))
+            c.fill()
+    c.rectangle(x + 2, floor - 76, 40, 30)
+    c.set_source_rgb(*p.line)
+    c.set_line_width(2.4)
+    c.stroke()
+    x, y = snail / scale, floor - 5
+    p.line = rgb("#6B4A32")
+    p.blob([(x - 30, y), (x - 6, y - 9), (x + 14, y - 12), (x + 20, y - 27), (x + 31, y - 26), (x + 31, y - 6), (x + 22, y + 1)], "#F1CFA5", 3)
+    p.oval(x - 5, y - 20, 17, 16, "#E88A6A", outline=3)
+    p.curve(x - 14, y - 18, x - 5, y - 36, x + 3, y - 19, 2.6)
+    p.curve(x + 3, y - 19, x - 4, y - 8, x - 7, y - 19, 2.6)
+    for dx in (22, 30):
+        p.limb_plain(x + dx, y - 26, x + dx + 2, y - 37, 2.6, "#6B4A32")
+        p.oval(x + dx + 2, y - 38, 3.4, 3.4, EYE, outline=0, shade=False)
+    x, y = wide / 2, 34
+    near = beat > 0.82 or beat < 0.18
+    p.line = rgb("#33293D")
+    p.oval(x, y, 11, 11, "#5BC8AF" if near else "#FFFFFF", outline=3, shade=False)
+    p.oval_path(x, y, 12 + 18 * (1 - beat), 12 + 18 * (1 - beat))
+    c.set_source_rgba(*p.line, 0.35 + 0.6 * beat)
+    c.set_line_width(3)
+    c.stroke()
+    return to_image(surface)
+
+
 def heart(size):
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
     c = cairo.Context(surface)

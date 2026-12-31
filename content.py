@@ -27,7 +27,8 @@ KINDS = {
     "odd": "Odd one out", "truth": "True or false", "breathe": "Breathing", "eyes": "Eye break",
     "stretch": "Tiny stretch", "water": "Water nudge", "catch": "Catch", "hoops": "Basketball",
     "treat": "Treats & pats", "hide": "Hide and seek", "cups": "Three cups", "flies": "Fly snack",
-    "pairs": "Seed memory", "copy": "Copy me", "quick": "Quick quiz",
+    "pairs": "Seed memory", "copy": "Copy me", "quick": "Quick quiz", "yarn": "Yarn chase", "carrots": "Carrot catch",
+    "ice": "Ice slide", "bamboo": "Bamboo stack", "race": "Slow race",
 }
 
 # Settings sections, with the accent colour each one uses in its bubbles
@@ -35,10 +36,12 @@ GROUPS = {
     "Read": ("#3F73C4", ("ai", "brief", "week", "learn", "topics", "news", "today", "dyk", "animal", "science", "word")),
     "Puzzles & laughs": ("#A04FB5", ("riddle", "trivia", "joke", "rather", "emoji", "scramble", "number", "odd", "truth")),
     "Rest": ("#2C8763", ("breathe", "eyes", "stretch", "water")),
-    "Play": ("#C2571A", ("catch", "hoops", "treat", "hide", "cups", "flies", "pairs", "copy", "quick")),
+    "Play": ("#C2571A", ("catch", "hoops", "treat", "hide", "cups", "flies", "pairs", "copy", "quick",
+                         "yarn", "carrots", "ice", "bamboo", "race")),
 }
 # Games that belong to one pet, who always brings them
-OWNER = {"catch": "dog", "hide": "fox", "cups": "monkey", "flies": "frog", "pairs": "hamster", "copy": "redpanda", "quick": "owl"}
+OWNER = {"catch": "dog", "hide": "fox", "cups": "monkey", "flies": "frog", "pairs": "hamster", "copy": "redpanda", "quick": "owl",
+         "yarn": "cat", "carrots": "bunny", "ice": "penguin", "bamboo": "panda", "race": "turtle"}
 TIMED = ("brief", "week", "learn")      # these have a time of their own, so they never come up by chance
 COLOURS = {kind: colour for colour, kinds in GROUPS.values() for kind in kinds}
 

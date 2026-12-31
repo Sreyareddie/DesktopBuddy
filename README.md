@@ -15,7 +15,7 @@ It stays out of your way. When it's time, a small pet face waits in the bottom r
 | **Read** | AI news, a daily AI brief, the week in AI, a daily lesson, AI articles, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
 | **Puzzles and laughs** | Riddles, trivia, jokes, would you rather, guess the emoji, word scramble, what comes next, odd one out, true or false |
 | **Rest** | Breathing, eye break, tiny stretch, water nudge |
-| **Play** | Catch, basketball, treats and pats, hide and seek, three cups, fly snack, seed memory, copy me, quick quiz |
+| **Play** | Catch, basketball, treats and pats, hide and seek, three cups, fly snack, seed memory, copy me, quick quiz, yarn chase, carrot catch, ice slide, bamboo stack, slow race |
 
 ## Install
 
@@ -68,7 +68,7 @@ You need Ubuntu with the GNOME desktop. It has been tested on Ubuntu 26.04 with 
 - **Hide and seek:** the pet peeks in from any side of the screen, and gets faster each time. Catch it three times to win.
 - **Habits:** every pet has its own. The cat dozes off if you leave it waiting, the penguin slides in on its belly, the hamster stuffs its cheeks, and the turtle hides in its shell until you're friends. The rest are for you to find. Now and then two pets come together.
 - **Special days:** pets wish you a happy new year, throw a small party for a streak of days with a break, and celebrate your birthday if you add it under **Friends**.
-- **Games:** some belong to one pet. Only the monkey does the three cups, and only the frog eats flies. **Play now** shows whose game it is, and brings that pet.
+- **Games:** every pet has one of its own. Only the monkey does the three cups, and only the frog eats flies. **Play now** shows whose game it is, and brings that pet.
 - **Sounds** are off until you switch them on in settings.
 - **From a terminal:** `python3 buddy.py --kind hoops` starts basketball, even if the app is already running. `python3 buddy.py --help` lists the rest.
 

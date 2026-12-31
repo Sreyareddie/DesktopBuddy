@@ -1000,7 +1000,8 @@ class Buddy(Gtk.Application):
             w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.body.connect("button-press-event", self.on_click)
         self.second.connect("button-press-event", self.on_click)
-        self.stage.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.stage.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.stage.connect("motion-notify-event", lambda _w, e: setattr(self, "mouse", e.x_root))
         self.stage.connect("button-press-event", self.on_stage)
         self.body.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK)
         self.body.connect("enter-notify-event", lambda *_: self.on_point())
@@ -2684,6 +2685,7 @@ class Buddy(Gtk.Application):
                 out = yield from play(kind)
             finally:
                 self.stage.clear()
+                self.hoop.clear()
                 self.lent = False
             if isinstance(out, str):
                 return out
@@ -2957,6 +2959,284 @@ class Buddy(Gtk.Application):
                 return stop
         self.progress.solved += won
         return won, "Perfect score!" if won == self.QUESTIONS else "Well done!" if won > 2 else "Tricky ones!", f"{won} of {self.QUESTIONS} right."
+
+
+    # ---- games with more to move -------------------------------------------
+    mouse = None             # where the mouse last was over the stage
+
+    def pressed(self):
+        """Was there a click, on the stage or on the bubble's button?"""
+        ev, self.event = self.event, None
+        return ev == "push" or isinstance(ev, tuple) and ev[0] == "at"
+
+    def lane(self, wide, high):
+        """A strip of the floor around the pet that notices the mouse, as (left, width, height)."""
+        ax, _, aw, _ = self.area
+        w, h = min(aw, round(SIZE * wide)), round(SIZE * high)
+        self.mouse = None
+        return min(max(self.x - w / 2, ax), ax + aw - w), w, h
+
+    def clear_floor(self, wide):
+        """Go to the left end of a stretch in the middle of the screen."""
+        self.bubble.hide()
+        yield from self.walk(self.area[0] + self.area[2] / 2 - SIZE * wide / 2, 420)
+
+    # The cat's yarn
+    POUNCES = 8
+
+    def do_yarn(self, kind):
+        return (yield from self.game(kind, f"Move the yarn with your mouse. I'll pounce {self.POUNCES} times. Don't let me get it!", self.play_yarn))
+
+    def play_yarn(self, kind):
+        self.bubble.hide()
+        left, w, h = self.lane(7, 1.7)
+        low, high = left + BALL, left + w - BALL
+        self.yarn, spin = min(max(self.x + SIZE * 1.2, low), high), 0.0
+        empty = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, w, h)
+        empty.fill(0)
+
+        def roll():
+            nonlocal spin
+            if self.mouse is not None:
+                step = min(max(self.mouse - self.yarn, -950 * S / FPS), 950 * S / FPS)
+                self.yarn = min(max(self.yarn + step, low), high)
+                spin += step / (BALL / 2)
+            n = int(spin / math.tau * 24) % 24
+            if ("wool", n) not in self.frames:
+                self.frames["wool", n] = to_pixbuf(P.wool(BALL, n * math.tau / 24))
+            self.extra.paint(self.frames["wool", n], self.yarn - BALL / 2, self.floor - BALL)
+            self.stage.paint(empty, left, self.floor - h)      # on top, so it feels the mouse everywhere
+        missed = 0
+        for n in range(self.POUNCES):
+            calm = time.monotonic() + max(0.35, 1.1 - n * 0.09) + random.uniform(0, 0.5)
+            while time.monotonic() < calm:       # creep closer
+                if ev := self.quits():
+                    return ev
+                gap = self.yarn - self.x
+                if abs(gap) > SIZE * 1.1:
+                    self.x += math.copysign(210 * S / FPS, gap)
+                    self.draw("walk", flip=gap < 0)
+                else:
+                    self.idle()
+                roll()
+                yield
+            began, home = time.monotonic(), self.x
+            while (t := time.monotonic() - began) < 0.4:         # a wiggle gives it away
+                self.x = home + math.sin(t * 45) * 3 * S
+                self.draw("happy")
+                roll()
+                yield
+            reach = SIZE * 2.6
+            spot = home + min(max(self.yarn - home, -reach), reach)
+            began = time.monotonic()
+            while (t := (time.monotonic() - began) / 0.36) < 1:
+                self.x = home + (spot - home) * t
+                self.draw("walk", flip=spot < home, up=math.sin(t * math.pi) * 60 * S)
+                roll()
+                yield
+            self.x = spot
+            if abs(self.yarn - self.x) < SIZE * 0.34:
+                yield from self.hop(1)
+                self.yarn = min(max(self.x + random.choice((-1, 1)) * SIZE * 1.3, low), high)
+            else:
+                missed += 1
+        self.extra.clear()
+        head = "Too quick for me!" if missed >= self.POUNCES * 0.75 else "Good moves!" if missed >= self.POUNCES / 2 else "My yarn!"
+        return min(5, (missed + 1) // 2), head, f"You got away {some(missed, 'time')} out of {self.POUNCES}."
+
+    # The bunny's carrots
+    CARROTS = 15
+
+    def do_carrots(self, kind):
+        return (yield from self.game(kind, "It's raining carrots! Move me with your mouse to catch them.", self.play_carrots))
+
+    def play_carrots(self, kind):
+        self.bubble.hide()
+        left, w, h = self.lane(5.4, 3.4)
+        self.falling, sent, caught, due = [], 0, 0, time.monotonic() + 0.6
+        while sent < self.CARROTS or self.falling:
+            if ev := self.quits():
+                return ev
+            self.event, now = None, time.monotonic()
+            if sent < self.CARROTS and now > due:
+                near = self.falling[-1]["x"] if self.falling else w / 2           # never out of reach from the last one
+                x = min(max(near + random.uniform(-1.9, 1.9) * SIZE, SIZE * 0.4), w - SIZE * 0.4)
+                self.falling.append(dict(x=x, y=-20 * S, speed=(215 + sent * 9) * S, turn=random.uniform(-0.5, 0.5)))
+                sent, due = sent + 1, now + 1.05 - sent * 0.025
+            step = 0 if self.mouse is None else min(max(self.mouse - self.x, -720 * S / FPS), 720 * S / FPS)
+            self.x = min(max(self.x + step, left + SIZE * 0.4), left + w - SIZE * 0.4)
+            if abs(step) > 4 * S:
+                self.draw("walk", flip=step < 0)
+            else:
+                self.idle()
+            for f in list(self.falling):
+                f["y"] += f["speed"] / FPS
+                f["turn"] += 0.03
+                if h - SIZE * 0.95 < f["y"] < h - SIZE * 0.25 and abs(left + f["x"] - self.x) < SIZE * 0.42:
+                    self.falling.remove(f)
+                    caught += 1
+                elif f["y"] > h - 14 * S:
+                    self.falling.remove(f)
+            self.stage.paint(to_pixbuf(P.carrots(w, h, S, [(f["x"], f["y"], f["turn"]) for f in self.falling])), left, self.floor - h)
+            yield
+        head = "Carrot champion!" if caught >= self.CARROTS * 0.8 else "Crunchy!" if caught else "Oh no, my carrots!"
+        return min(5, (caught + 2) // 3), head, f"{caught} of {self.CARROTS} carrots."
+
+    # The penguin's ice
+    SLIDES = (1.7, 1.35, 1.05)               # seconds for the arrow to cross the ice, for each go
+
+    def do_ice(self, kind):
+        return (yield from self.game(kind, "I'll slide to wherever the arrow is when you push. Aim for the target!", self.play_ice))
+
+    def play_ice(self, kind):
+        yield from self.clear_floor(4.6)
+        home, w, h = self.x, round(SIZE * 5.4), round(SIZE * 1.2)
+        left, points = home - SIZE * 0.55, 0
+        near, far = home + SIZE, home + SIZE * 4.4
+
+        def show(arrow=None):
+            self.stage.paint(to_pixbuf(P.ice(w, h, S, arrow=None if arrow is None else arrow - left)), left, self.floor - h)
+
+        def freeze():
+            """The ice goes behind the penguin, and the see-through stage in front, so it gets the clicks."""
+            self.hoop.paint(to_pixbuf(P.ice(w, h, S, self.target - left)), left, self.floor - h)
+            show()
+            for layer in (self.body, self.stage):
+                layer.get_window().raise_()
+        for n, cross in enumerate(self.SLIDES):
+            self.target = near + (far - near) * random.uniform(0.3, 0.95)
+            freeze()
+            self.say(kind, "Push me when the arrow is on the target!", buttons=[("push", "Push!")], setup=f"Slide {n + 1} of {len(self.SLIDES)} · {some(points, 'point')}")
+            began = time.monotonic()
+            while True:
+                if ev := self.quits():
+                    return ev
+                self.arrow = near + (far - near) * (1 - math.cos((time.monotonic() - began) / cross * math.pi)) / 2
+                if self.pressed():
+                    break
+                if time.monotonic() - began > 60:
+                    return "timeout"
+                show(self.arrow)
+                self.idle()
+                yield
+            self.bubble.hide()
+            spot, began = self.arrow, time.monotonic()
+            while (t := (time.monotonic() - began) / 1.3) < 1:
+                self.x = spot + (home - spot) * (1 - t) ** 2.2
+                self.draw("slide")
+                show()
+                yield
+            self.x = spot
+            off = abs(spot - self.target)
+            got = 2 if off < 13 * S else 1 if off < 38 * S else 0
+            points += got
+            if got:
+                yield from self.hop(got)
+            self.say(kind, None, head=("Missed it!", "On the target!", "Bullseye!")[got], more=False)
+            if ev := (yield from self.spend(1.1, happy=bool(got))):
+                return ev
+            self.bubble.hide()
+            if n + 1 < len(self.SLIDES):
+                yield from self.walk(home, 420)
+        best = 2 * len(self.SLIDES)
+        head = "Ice cold!" if points >= best - 1 else "Nice slides!" if points > 1 else "Slippery, isn't it?"
+        return min(5, points), head, f"{points} of {best} points."
+
+    # The panda's tower
+    TALL = 9
+
+    def do_bamboo(self, kind):
+        return (yield from self.game(kind, "Drop each piece on the one below. What sticks out falls off!", self.play_bamboo))
+
+    def play_bamboo(self, kind):
+        w, h = round(SIZE * 2.3), round(SIZE * 2.4)
+        left, wide = self.x + SIZE * 0.85, w / S
+        self.pieces = [(wide / 2, 92)]
+        self.say(kind, "Click to drop it!", buttons=[("push", "Drop it!")])
+
+        def show(loose=None):
+            self.stage.paint(to_pixbuf(P.tower(w, h, S, self.pieces, loose)), left, self.floor - h + 2 * S)
+        while len(self.pieces) <= self.TALL:
+            size, began = self.pieces[-1][1], time.monotonic()
+            pace, rest = 2 + len(self.pieces) * 0.17, h / S - 4 - (len(self.pieces) + 1) * P.STALK
+            start = random.choice((-1, 1))
+            while True:
+                if ev := self.quits():
+                    return ev
+                self.loose = wide / 2 + start * math.cos((time.monotonic() - began) * pace) * 72
+                if self.pressed():
+                    break
+                if time.monotonic() - began > 45:
+                    return "timeout"
+                show((self.loose, size, rest - 34))
+                self.idle()
+                yield
+            x, under = self.loose, self.pieces[-1][0]
+            for i in range(5):
+                show((x, size, rest - 34 + 34 * (i + 1) / 5))
+                self.idle()
+                yield
+            off = x - under
+            if abs(off) < 5:                     # as good as perfect
+                self.pieces.append((under, size))
+            elif size - abs(off) > 6:
+                self.pieces.append((under + off / 2, size - abs(off)))
+            else:
+                for i in range(12):
+                    show((x, size, rest + i * i * 2.4))
+                    self.idle()
+                    yield
+                break
+            show()
+        built = len(self.pieces) - 1
+        show()
+        if ev := (yield from self.spend(0.8, happy=built > 3)):
+            return ev
+        head = "All the way up!" if built == self.TALL else "What a tower!" if built > 5 else "It was tasty anyway."
+        return min(5, (built + 1) // 2), head, f"{some(built, 'piece')} high" + (", and I'm hungry now." if built > 5 else ".")
+
+    # The turtle's race
+    BEAT, STEPS = 0.75, 16                   # seconds between beats, and how many good steps it takes
+
+    def do_race(self, kind):
+        return (yield from self.game(kind, "I'm racing a snail! Click each time the ring closes on the dot. Slow and steady wins.", self.play_race))
+
+    def play_race(self, kind):
+        yield from self.clear_floor(4.8)
+        home, w, h = self.x, round(SIZE * 5.8), round(SIZE * 1.9)
+        left, finish = home - SIZE * 0.5, home + SIZE * 4.5
+        length, began = finish - home, time.monotonic() + 1
+        snail_time = self.STEPS * self.BEAT * 1.28
+        gone, goal, last, good = 0.0, 0.0, 0.0, 0
+        while True:
+            if ev := self.quits():
+                return ev
+            now = time.monotonic()
+            self.beat = (now - began) / self.BEAT % 1
+            snail = max(0, now - began) / snail_time
+            if self.pressed() and now > began - self.BEAT / 4:
+                if now - last < self.BEAT * 0.45:
+                    self.startled = now          # too fast: it ducks into its shell
+                elif now - self.startled > STARTLED:
+                    right = self.beat < 0.2 or self.beat > 0.78
+                    good += right
+                    goal = min(1, goal + (1 if right else 0.3) / self.STEPS)
+                last = now
+            hiding = now - self.startled < STARTLED
+            if not hiding:
+                gone = min(goal, gone + 1 / self.STEPS / (self.BEAT * 0.7) / FPS)
+            self.x = home + gone * length
+            if goal > gone and not hiding:
+                self.draw("walk")
+            else:
+                self.idle()
+            self.stage.paint(to_pixbuf(P.track(w, h, S, home + min(1, snail) * length - left, finish - left, self.beat)), left, self.floor - h)
+            if gone >= 1 or snail >= 1:
+                break
+            yield
+        if gone >= 1:
+            return 4, "Slow and steady!", f"We beat the snail, with {some(good, 'perfect step')}."
+        return 1, "Beaten by a snail!", f"We got {gone:.0%} of the way. Wait for the ring to close."
 
 
 def main():
