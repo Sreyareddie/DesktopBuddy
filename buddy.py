@@ -71,6 +71,8 @@ GIFT = 0.25                # how often a best friend brings a gift
 TRICKS = {**dict.fromkeys(("dog", "cat", "fox", "frog", "monkey"), "flip"), **dict.fromkeys(("bunny", "penguin", "redpanda", "owl"), "spin"),
           **dict.fromkeys(("panda", "hamster", "turtle"), "roll")}
 TOGETHER = 0.15            # how often a second pet comes along
+ENTRANCES = {"dog": "fetch_in", "fox": "peek_in", "penguin": "slide_in", "bunny": "leap_in", "frog": "leap_in"}
+STARTLED = 1.5             # seconds the red panda and the turtle need to get over it
 NAP_AFTER = 20             # seconds without a click until the cat dozes off
 FACTS = ("dyk", "science", "animal", "word", "today")      # what the owl likes best
 BALL = 40 * S
@@ -958,6 +960,8 @@ class Buddy(Gtk.Application):
             w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.body.connect("button-press-event", self.on_click)
         self.second.connect("button-press-event", self.on_click)
+        self.body.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK)
+        self.body.connect("enter-notify-event", lambda *_: self.on_point())
         self.extra.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
         self.extra.connect("button-press-event", self.on_ball_grab)
         self.extra.connect("motion-notify-event", self.on_ball_drag)
@@ -1309,6 +1313,14 @@ class Buddy(Gtk.Application):
     def send(self, event):
         self.event = event
 
+    startled = 0             # when the pet was last surprised
+
+    def on_point(self):
+        """The mouse is on the pet. That surprises the red panda, and makes a turtle hide if you aren't friends yet."""
+        jumpy = self.pet == "redpanda" or self.pet == "turtle" and not self.progress.level("turtle")
+        if jumpy and not self.smart and self.startled < self.said:        # once per bubble
+            self.startled = time.monotonic()
+
     def on_click(self, _w, e):
         if e.button == 3:
             self.show_panel()
@@ -1632,11 +1644,18 @@ class Buddy(Gtk.Application):
     def idle(self, happy=False):
         """One frame of sitting still, breathing and blinking."""
         self.frame += 1
+        now = time.monotonic()
+        if self.pet in ("redpanda", "turtle") and now - self.startled < STARTLED:
+            self.draw("surprise" if self.pet == "redpanda" else "shell")
+            return
         if self.frame % (2 if happy else 3) == 0 or not self.body.get_visible():
             t = time.monotonic() % 3.7
             sleepy = self.smart and time.monotonic() % 25 < 1.6 and self.tired()
+            # Every third breath, some have a snack or tilt their head. Counting in whole loops makes it start smoothly.
+            busy = (self.pet in P.HABITS and not self.smart and self.bubble.get_visible() and now - self.said > 2
+                    and int(now / P.LOOP["habit"]) % 3 == 0)
             nap = self.pet == "cat" and self.bubble.get_visible() and time.monotonic() - self.said > NAP_AFTER
-            self.draw("happy" if happy else "nap" if nap else "yawn" if sleepy else "blink" if t < 0.15 else "sit")
+            self.draw("happy" if happy else "nap" if nap else "habit" if busy else "yawn" if sleepy else "blink" if t < 0.15 else "sit")
 
     said = 0                 # when the last bubble opened
 
@@ -1658,8 +1677,9 @@ class Buddy(Gtk.Application):
         self.x = to
 
     def hop(self, times=2):
+        high = 52 if self.pet == "bunny" and not self.smart else 26
         for i in range(times * 10):
-            self.draw("happy", up=abs(math.sin(i / 10 * math.pi)) * 26 * S)
+            self.draw("happy", up=abs(math.sin(i / 10 * math.pi)) * high * S)
             yield
         self.idle(True)
 
@@ -1747,8 +1767,8 @@ class Buddy(Gtk.Application):
                 self.flash = f"{P.PETS[self.pal]['name']} came along too!"
         if not stay or not ax + aw * 0.15 < self.x < ax + aw * 0.85:
             spot = ax + aw * random.uniform(0.3, 0.7)
-            if self.pet == "dog" and not (stay or play or self.smart or self.pal):
-                yield from self.fetch_in(spot)
+            if self.pet in ENTRANCES and not (stay or play or self.smart or self.pal):
+                yield from getattr(self, ENTRANCES[self.pet])(spot)
             else:
                 yield from self.walk(spot, 300 if stay else 150)
         self.sound()
@@ -1851,6 +1871,43 @@ class Buddy(Gtk.Application):
             yield
         self.draw_ball(spot + SIZE * 0.62, self.floor)
         self.flash = self.flash or "Look, I brought my ball!"
+
+    def peek_in(self, spot):
+        """The fox looks around the corner first."""
+        away, look, began = self.x, self.area[0] + self.area[2] - SIZE * 0.05, time.monotonic()
+        while (t := time.monotonic() - began) < 1.5:
+            k = min(1, t / 0.25, (1.5 - t) / 0.2)
+            self.x = away + (look - away) * k
+            self.draw("blink" if 0.6 < t < 0.75 else "sit")
+            yield
+        self.x = away
+        yield from self.walk(spot, 230)
+
+    def slide_in(self, spot):
+        """The penguin takes a run-up out of sight, and comes in on its belly."""
+        away, began, takes = self.x, time.monotonic(), 2.4
+        while (t := (time.monotonic() - began) / takes) < 1:
+            self.x = spot + (away - spot) * (1 - t) ** 2.2
+            self.draw("slide", flip=True)
+            yield
+        self.x = spot
+        yield from self.hop(1)
+
+    def leap_in(self, spot):
+        """The frog takes a few huge leaps, and the bunny many bouncy ones."""
+        far, high = (260, 120) if self.pet == "frog" else (130, 60)
+        away = self.x
+        leaps = max(2, round(abs(away - spot) / (far * S)))
+        for i in range(leaps):
+            for n in range(13):
+                k = n / 12
+                self.x = away + (spot - away) * (i + k) / leaps
+                self.draw("walk", flip=True, up=math.sin(k * math.pi) * high * S)
+                yield
+            for _ in range(5 if self.pet == "frog" else 0):          # a breath before the next one
+                self.idle()
+                yield
+        self.x = spot
 
     # ---- special days ------------------------------------------------------
     def do_day(self, kind):
@@ -2481,6 +2538,7 @@ class Buddy(Gtk.Application):
 
     def do_treat(self, kind):
         text = "Got a treat for me? Or just pat me. Click me!"
+        done = quick = 0                     # when the last pat ended, and how many came right after another
         while True:
             ev = yield from self.ask(kind, text, [("treat", "Give treat")], happy=text[0] != "G")
             if ev == "treat":
@@ -2489,9 +2547,14 @@ class Buddy(Gtk.Application):
                 yield from self.hop(2)
                 text = random.choice(("Nom nom nom! 🍪", "Best treat ever!", "You're my favourite human."))
             elif ev == "pet":
+                quick = quick + 1 if time.monotonic() - done < 0.7 else 0
+                if self.pet == "turtle" and quick > 1 and not self.smart:
+                    text, quick, self.startled = "Whoa, not so fast! Slow pats, please.", 0, time.monotonic()
+                    continue
                 self.earn(hearts=1)
                 self.sound()
                 yield from self.hearts()
+                done = time.monotonic()
                 text = random.choice(("Mmm, right there.", "Don't stop!", "I love pats."))
             elif ev != "bubble":
                 return ev

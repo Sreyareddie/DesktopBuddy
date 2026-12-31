@@ -66,7 +66,7 @@ You need Ubuntu with the GNOME desktop. It has been tested on Ubuntu 26.04 with 
 - **Friends:** pats, treats, games, puzzles and breaks earn hearts, and hearts unlock outfits. Each pet also remembers its own: a friend (5 hearts) greets you with a hop, a good friend (15) with a trick, and a best friend (30) sometimes brings a gift. A friendship grows by up to 5 hearts a day. On the **Friends** page, click a pet to call it over.
 - **Streaks:** days in a row with a break. A weekend off doesn't end one.
 - **Hide and seek:** the pet peeks in from any side of the screen, and gets faster each time. Catch it three times to win.
-- **Habits:** the cat dozes off if you leave it waiting, the dog chases a ball in, the owl loves facts, and the monkey takes its cuddly toy everywhere. Now and then two pets come together.
+- **Habits:** every pet has its own. The cat dozes off if you leave it waiting, the penguin slides in on its belly, the hamster stuffs its cheeks, and the turtle hides in its shell until you're friends. The rest are for you to find. Now and then two pets come together.
 - **Special days:** pets wish you a happy new year, throw a small party for a streak of days with a break, and celebrate your birthday if you add it under **Friends**.
 - **Sounds** are off until you switch them on in settings.
 - **From a terminal:** `python3 buddy.py --kind hoops` starts basketball, even if the app is already running. `python3 buddy.py --help` lists the rest.

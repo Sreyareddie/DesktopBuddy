@@ -32,7 +32,9 @@ TAU = 2 * math.pi
 DARK_PAWS = ("fox", "panda", "redpanda")
 TAILS = ("dog", "cat", "bunny", "fox", "redpanda", "monkey")
 BIRDS = ("penguin", "owl")
-LOOP = {"sit": TAU / 1.1, "blink": TAU / 1.1, "happy": TAU / 2.2, "walk": TAU / 11, "yawn": TAU / 1.1, "nap": TAU / 1.1}
+LOOP = {"sit": TAU / 1.1, "blink": TAU / 1.1, "happy": TAU / 2.2, "walk": TAU / 11, "yawn": TAU / 1.1, "nap": TAU / 1.1,
+        "habit": TAU / 1.1, "slide": TAU / 1.1, "surprise": TAU / 2.2, "shell": TAU / 1.1}
+HABITS = ("panda", "hamster", "owl")      # those with something to do while you read
 
 
 def rgb(c):
@@ -380,7 +382,7 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
         for side in (-1, 1):
             p.oval(nx + side * 4, 16, 2.4, 1.9, "#8A5A4C", rot=side * 0.4, outline=0, shade=False)
     elif pet in ("fox", "panda", "redpanda"):
-        if pose == "yawn":
+        if pose in ("yawn", "surprise"):
             yawn(p, nx, 33)
         else:
             mouth(p, nx, 25, happy, 8)
@@ -619,9 +621,90 @@ def front(p, pet, pose, t):
             p.limb(100 + side * 34, 146, 100 + side * 13, 170 + side * 3 + breath * 0.6, 12, m)
     c.save()
     c.translate(100, {"bunny": 98, "penguin": 80, "owl": 84}.get(pet, 90) + breath * 1.2)
-    c.rotate(math.sin(t * 4.4) * 0.05 if happy else math.sin(t * 1.1) * 0.02)
-    head(p, pet, pose, 0, t)
+    habit = pose == "habit" and pet
+    if habit == "owl":                        # its head goes over to one side, stays a while, then to the other
+        c.rotate(0.5 * max(-1, min(1, 1.7 * math.sin(t * 1.1))))
+    else:
+        c.rotate(math.sin(t * 4.4) * 0.05 if happy else math.sin(t * 1.1) * 0.02)
+    head(p, pet, "sit" if pose == "habit" else pose, 0, t)
+    chew = math.sin(t * 8.8)
+    if habit == "hamster":                    # cheeks full of seeds
+        for side in (-1, 1):
+            p.oval(side * 45, 24, 21 + chew * 1.2, 19 - chew, lt)
+        cheeks(p, 47, 22, 0, 0.8)
     c.restore()
+    if habit == "hamster":
+        p.blob([(100, 128 + chew), (109, 141 + chew), (107, 154 + chew), (93, 154 + chew), (91, 141 + chew)], "#5A4A52", outline=3)
+        for dx in (-4, 0, 4):
+            p.limb_plain(100 + dx, 137 + chew, 100 + dx * 1.3, 150 + chew, 1.8, "#F3EADF")
+        for side in (-1, 1):
+            p.limb(100 + side * 33, 146, 100 + side * 13, 150 + chew, 9, m)
+    elif habit == "panda":
+        nod = math.sin(t * 4.4) * 3           # each bite pulls the bamboo up a little
+        p.limb(142, 176 - nod, 107, 121 - nod, 7, "#8CC65E")
+        for k in (0.35, 0.7):
+            x, y = 142 - 35 * k, 176 - 55 * k - nod
+            p.limb_plain(x - 3.5, y + 2, x + 3.5, y - 2, 2.4, "#4E8A35")
+        p.oval(148, 163 - nod, 11, 4.5, "#A5DB74", rot=-0.5, outline=3)
+        p.limb(138, 142, 125, 154 - nod, 12, dk)
+
+
+def slide(p, pet, t):
+    """The penguin on its belly, heading right."""
+    k = PETS[pet]
+    m, dk, lt = k["main"], k["dark"], k["light"]
+    kick = math.sin(t * 4.4) * 3
+    for y, dy in ((168, kick), (177, -kick)):
+        p.oval(30, y + dy, 15, 6.5, BEAK, rot=0.2)
+    p.oval(88, 161, 58, 29, m)
+    p.c.save()
+    p.oval_path(88, 161, 56, 27)
+    p.c.clip()
+    p.oval(100, 184, 58, 18, lt, outline=0)
+    p.c.restore()
+    p.oval(70, 147 + kick * 0.5, 29, 10, dk, rot=0.32)
+    p.c.save()
+    p.c.translate(140, 136)
+    p.c.scale(0.9, 0.9)
+    head(p, pet, "happy", 1, 0)
+    p.c.restore()
+
+
+def surprise(p, pet, t):
+    """The red panda, up on its feet with its paws in the air."""
+    k = PETS[pet]
+    m, dk, lt = k["main"], k["dark"], k["light"]
+    shake = math.sin(t * 13.2) * 2
+    tail(p, pet, 128, 164, 1, t, 4.4)
+    for side in (-1, 1):
+        p.limb(100 + side * 26, 132, 100 + side * 60, 98 + side * shake, 15, dk)
+    p.oval(100, 147, 36, 42, m)
+    p.oval(100, 152, 23, 31, lt, outline=0)
+    for side in (-1, 1):
+        p.oval(100 + side * 19, 185, 16, 8, dk)
+    p.c.save()
+    p.c.translate(100, 72)
+    head(p, pet, "surprise", 0, 0)
+    p.c.restore()
+
+
+def shell(p, pet, t):
+    """The turtle tucked into its shell, with two eyes looking out."""
+    k = PETS[pet]
+    for side in (-1, 1):
+        p.oval(100 + side * 42, 183, 13, 8, k["main"])
+    p.blob([(34, 176), (42, 138), (70, 112), (100, 105), (130, 112), (158, 138), (166, 176), (132, 188), (68, 188)], k["shell"])
+    for x, y, r in ((100, 124, 13), (70, 135, 10), (130, 135, 10), (52, 158, 8), (148, 158, 8)):
+        p.oval(x, y, r, r * 0.75, mix_hex(k["shell"], "#FFE3B0", 0.45), outline=0)
+    p.oval(100, 168, 35, 18, "#33402F")
+    shut = math.sin(t * 1.1) > 0.96
+    for side in (-1, 1):
+        x = 100 + side * 12
+        if shut:
+            p.curve(x - 6, 167, x, 171, x + 6, 167, 3, WHITE)
+        else:
+            p.oval(x, 167, 7.5, 9, WHITE, outline=0, shade=False)
+            p.oval(x + math.sin(t * 2.2) * 2.5, 168, 4, 5, EYE, outline=0, shade=False)
 
 
 def nap(p, pet, t):
@@ -791,8 +874,10 @@ def render(pet, size, pose="sit", t=0.0, wear=None, look=None):
         walk(p, pet, t)
     elif pose == "nap":
         nap(p, pet, t)
+    elif pose in ("slide", "surprise", "shell") and pet == {"slide": "penguin", "surprise": "redpanda", "shell": "turtle"}[pose]:
+        {"slide": slide, "surprise": surprise, "shell": shell}[pose](p, pet, t)
     else:
-        front(p, pet, pose, t)
+        front(p, pet, pose if pose in ("sit", "blink", "happy", "yawn", "habit") else "sit", t)
     return to_image(surface)
 
 
