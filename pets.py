@@ -660,7 +660,7 @@ def nap(p, pet, t):
 
 
 def commute(p, pet, t):
-    """Heading right on two legs, dressed for work, perhaps with a bag in one paw."""
+    """Heading right on two legs: everyone on the way to work, perhaps with a bag, and always the monkey, with its toy."""
     k = PETS[pet]
     m, dk, lt = k["main"], k["dark"], k["light"]
     c = p.c
@@ -681,6 +681,11 @@ def commute(p, pet, t):
         p.oval(x + swing * 9, 184 - max(0, math.cos(a + i * math.pi)) * 7, 16, 8, foot)
     p.oval(99, 147 - bob, 37, 38, m)
     p.oval(108, 152 - bob, 25, 30, lt, outline=0)
+    bag = p.look and p.look.bag
+    if pet == "monkey":
+        toy(p, 129, 160 - bob, 0.92, 0.12 + step * 0.06)
+        if bag:                               # the far arm holds on to it
+            p.oval(132, 162 - bob, 8, 7, arm)
     c.save()
     c.translate(104, {"bunny": 98, "penguin": 82, "owl": 84}.get(pet, 90) - bob * 1.2)
     c.scale(0.95, 0.95)
@@ -688,14 +693,17 @@ def commute(p, pet, t):
     c.restore()
     # The near arm swings a little, and the bag hangs straight down from it.
     x, y = 77 - step * 5, 157 - bob
-    if p.look.bag:
+    if pet == "monkey" and not bag:           # a hug instead
+        p.limb(84, 143 - bob, 120, 161 - bob, 12, arm)
+        return
+    if bag:
         office.bag(p, x, y + 17)
     p.limb(82, 141 - bob, x, y, 11, arm)
 
 
 def walk(p, pet, t):
     """Heading right. One stride takes a little over half a second."""
-    if p.look:
+    if p.look or pet == "monkey":
         commute(p, pet, t)
         return
     k = PETS[pet]
@@ -748,8 +756,6 @@ def walk(p, pet, t):
         tail(p, pet, 50, 142 - bob, -1, t, 11)
     p.oval(88, 148 - bob, 47, 29, m)
     p.oval(92, 161 - bob, 34, 14, lt, outline=0)
-    if pet == "monkey":                   # the toy rides along
-        toy(p, 47, 112 - bob * 1.4, 0.95, -0.3 + math.sin(a) * 0.05)
     if pet == "turtle":
         shell = [(34, 156 - bob), (40, 128 - bob), (66, 110 - bob), (98, 112 - bob), (124, 132 - bob), (132, 156 - bob), (84, 163 - bob)]
         p.blob(shell, k["shell"])
