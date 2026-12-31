@@ -2,7 +2,7 @@
 
 A cartoon pet for your Linux desktop. Every 20 minutes a different one turns up with something for you: AI news, a fun fact, a riddle, a quick game or a tiny break.
 
-![The eleven pets: dog, cat, bunny, fox, penguin, frog, panda, red panda, hamster, owl and turtle](docs/pets.png)
+![The twelve pets: dog, cat, bunny, fox, penguin, frog, panda, red panda, hamster, owl, turtle and a monkey hugging its toy](docs/pets.png)
 
 It stays out of your way. When it's time, a small pet face waits in the bottom right corner, and the pet only comes over if you click it.
 
@@ -65,7 +65,7 @@ You need Ubuntu with the GNOME desktop. It has been tested on Ubuntu 26.04 with 
 - **Presenting?** Turn on Do Not Disturb and the corner face stays hidden.
 - **Friends:** pats, treats, games and breaks earn hearts, and hearts unlock outfits.
 - **Hide and seek:** the pet peeks in from any side of the screen, and gets faster each time. Catch it three times to win.
-- **Habits:** the cat dozes off if you leave it waiting, the dog chases a ball in, and the owl loves facts. Now and then two pets come together.
+- **Habits:** the cat dozes off if you leave it waiting, the dog chases a ball in, the owl loves facts, and the monkey takes its cuddly toy everywhere. Now and then two pets come together.
 - **Special days:** pets wish you a happy new year, throw a small party for a streak of days with a break, and celebrate your birthday if you add it under **Friends**.
 - **Sounds** are off until you switch them on in settings.
 - **From a terminal:** `python3 buddy.py --kind hoops` starts basketball, even if the app is already running. `python3 buddy.py --help` lists the rest.

@@ -23,13 +23,14 @@ PETS = {
     "hamster": dict(name="Peanut",  main="#F3C27E", dark="#DFA25A", light="#FFF8EC", line="#80532B"),
     "owl":     dict(name="Hoot",    main="#A98467", dark="#86644B", light="#F8EBD8", line="#4E3727"),
     "turtle":  dict(name="Shelly",  main="#A6D989", dark="#7FBF68", light="#F6F3CF", line="#3C6640", shell="#B98650"),
+    "monkey":  dict(name="Momo",    main="#B48E68", dark="#8A6546", light="#FBD9C7", line="#553823"),
 }
 PINK, BEAK, EYE, WHITE = "#FF9DB0", "#FFB43F", "#2A2130", "#FFFFFF"
 TAU = 2 * math.pi
 # Each pose repeats after this many seconds. All speeds below are multiples of
 # the loop's base speed, so the first and last frames meet without a jump.
 DARK_PAWS = ("fox", "panda", "redpanda")
-TAILS = ("dog", "cat", "bunny", "fox", "redpanda")
+TAILS = ("dog", "cat", "bunny", "fox", "redpanda", "monkey")
 BIRDS = ("penguin", "owl")
 LOOP = {"sit": TAU / 1.1, "blink": TAU / 1.1, "happy": TAU / 2.2, "walk": TAU / 11, "yawn": TAU / 1.1, "nap": TAU / 1.1}
 
@@ -235,6 +236,12 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
             if pet != "panda":
                 p.oval(side * x + turn * 3, y + 2, r * 0.55 * far, r * 0.55,
                        PINK if pet == "hamster" else dk, outline=0)
+    elif pet == "monkey":
+        for side in (-1, 1):
+            far = 1 - 0.2 * turn * (side > 0) + (twitch * 0.5 if side > 0 else 0)
+            p.oval(side * 55 - turn * 6, 4, 17 * far, 19, m)
+            p.oval(side * 56 - turn * 6, 5, 10 * far, 12, lt, outline=0)
+        p.blob([(-13, -40), (-10, -56), (-2, -50), (3, -62), (8, -51), (16, -54), (14, -40)], m)
     elif pet == "owl":
         for side in (-1, 1):
             p.blob(flip_points([(18, -34), (30, -46), (46, -60), (47, -40), (44, -20)], side), dk)
@@ -276,6 +283,10 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
             p.oval(side * 23 + fx, -20, 9, 6, lt, rot=side * 0.3, outline=0)
             p.oval(side * 33 + fx * 0.9, 27, 7, 15, m, rot=side * 0.35, outline=0)
         p.oval(fx * 1.3, 26, 20, 16, lt, outline=0)
+    elif pet == "monkey":
+        for side in (-1, 1):
+            p.oval(side * 19 + fx, 0, 24, 25, lt, outline=0)
+        p.oval(fx * 1.2, 25, 33, 22, lt, outline=0)
     elif pet == "hamster":
         p.oval(fx * 0.7, -44, 11, 20, dk, outline=0)
         for side in (-1, 1):
@@ -361,6 +372,13 @@ def bare_head(p, pet, pose, turn, t, bounce=0):
             ear = [(-7, -9), (9, -7), (18, 18), (17, 45), (4, 55), (-9, 42), (-11, 14)]
             p.blob(flip_points(ear, side), dk)
             c.restore()
+    elif pet == "monkey":
+        if pose == "yawn":
+            yawn(p, nx, 32)
+        else:
+            mouth(p, nx, 24, happy, 8)
+        for side in (-1, 1):
+            p.oval(nx + side * 4, 16, 2.4, 1.9, "#8A5A4C", rot=side * 0.4, outline=0, shade=False)
     elif pet in ("fox", "panda", "redpanda"):
         if pose == "yawn":
             yawn(p, nx, 33)
@@ -511,6 +529,8 @@ def tail(p, pet, x, y, side, t, speed):
         p.limb_plain(29, -46, 34, -46, 13, k["dark"])
     elif pet == "bunny":
         p.oval(8, 8, 14, 13, WHITE)
+    elif pet == "monkey":
+        p.limb(-2, 10, 20, -4, 12, k["main"])
     elif pet in ("fox", "redpanda"):
         shape = [(-8, 12), (14, 8), (22, -20), (40, -44), (56, -26), (52, 6), (30, 26), (4, 28)]
         p.blob(shape, k["main"])
@@ -529,6 +549,27 @@ def tail(p, pet, x, y, side, t, speed):
         c.set_line_width(4)
         c.stroke()
     c.restore()
+
+
+def toy(p, x, y, size=1.0, rot=0.0):
+    """The monkey's cuddly toy, a little orange ape with long arms. x, y is the middle of its body."""
+    c, line, fur = p.c, p.line, "#D9743C"
+    p.line = rgb("#7A3416")
+    c.save()
+    c.translate(x, y)
+    c.rotate(rot)
+    c.scale(size, size)
+    for side in (-1, 1):
+        p.limb(side * 6, 9, side * 12, 20, 8, fur)
+        p.limb(side * 9, -5, side * 19, 11, 7.5, fur)
+    p.oval(0, 3, 13, 15, fur, outline=3)
+    p.blob([(-15, -20), (-11, -34), (0, -39), (11, -34), (15, -20), (8, -9), (-8, -9)], fur, outline=3)
+    p.oval(0, -20, 10, 9.5, "#F6CFA4", outline=0)
+    for side in (-1, 1):
+        p.oval(side * 4, -22, 1.7, 2.1, EYE, outline=0, shade=False)
+    p.curve(-3.5, -16.5, 0, -14, 3.5, -16.5, 1.8)
+    c.restore()
+    p.line = line
 
 
 def front(p, pet, pose, t):
@@ -571,6 +612,11 @@ def front(p, pet, pose, t):
         p.oval(100, 160, 25, 27, lt, outline=0)
         for side in (-1, 1):
             p.oval(100 + side * 20, 183, 16, 9, dk if pet in DARK_PAWS else m if pet == "turtle" else lt)
+    if pet == "monkey" and not p.look:        # at work, the toy sits next to the laptop instead
+        sway = math.sin(t * 4.4) * 0.12 if happy else 0
+        toy(p, 100, 170 + breath * 0.6, 0.86, sway - 0.1)
+        for side in (-1, 1):
+            p.limb(100 + side * 34, 146, 100 + side * 13, 170 + side * 3 + breath * 0.6, 12, m)
     c.save()
     c.translate(100, {"bunny": 98, "penguin": 80, "owl": 84}.get(pet, 90) + breath * 1.2)
     c.rotate(math.sin(t * 4.4) * 0.05 if happy else math.sin(t * 1.1) * 0.02)
@@ -593,6 +639,9 @@ def nap(p, pet, t):
     paw = BEAK if pet in BIRDS else dk if pet in DARK_PAWS else m if pet in ("turtle", "frog") else lt
     for x in (112, 142):
         p.oval(x, 185, 15, 7, paw)
+    if pet == "monkey":
+        toy(p, 153, 166 + breath, 0.95, 0.25)
+        p.limb(122, 160 + breath, 150, 172 + breath, 12, m)
     c.save()
     c.translate(78, {"bunny": 150, "penguin": 146, "owl": 148}.get(pet, 146) + breath)
     c.rotate(-0.1)
@@ -699,6 +748,8 @@ def walk(p, pet, t):
         tail(p, pet, 50, 142 - bob, -1, t, 11)
     p.oval(88, 148 - bob, 47, 29, m)
     p.oval(92, 161 - bob, 34, 14, lt, outline=0)
+    if pet == "monkey":                   # the toy rides along
+        toy(p, 47, 112 - bob * 1.4, 0.95, -0.3 + math.sin(a) * 0.05)
     if pet == "turtle":
         shell = [(34, 156 - bob), (40, 128 - bob), (66, 110 - bob), (98, 112 - bob), (124, 132 - bob), (132, 156 - bob), (84, 163 - bob)]
         p.blob(shell, k["shell"])

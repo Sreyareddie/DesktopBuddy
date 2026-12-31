@@ -115,6 +115,15 @@ ANIMAL.update({
         "Hamsters' front teeth never stop growing.",
         "Hamsters are mostly active at dusk and at night.",
     ],
+    "monkey": [
+        "Japanese macaques bathe in hot springs in winter to keep warm.",
+        "Young Japanese macaques have been seen rolling snowballs, seemingly just for fun.",
+        "Japanese macaques live further north than any other wild monkeys.",
+        "Monkeys groom each other to stay clean, and also to make friends and keep them.",
+        "Some macaques on the Japanese island of Koshima wash sweet potatoes before eating them.",
+        "Macaques store food in their cheek pouches, a bit like hamsters do.",
+        "Most monkeys have tails and apes don't, but some macaques hardly have one either.",
+    ],
     "owl": [
         "Owls can turn their heads up to about 270 degrees.",
         "Owls can't roll their eyes. They're tube-shaped and fixed in place.",
@@ -1001,6 +1010,7 @@ SPECIES = {
     "hamster": "intitle:hamster hastemplate:Speciesbox",
     "owl": "intitle:owl hastemplate:Speciesbox",
     "turtle": "intitle:turtle hastemplate:Speciesbox",
+    "monkey": 'hastemplate:Speciesbox insource:/genus *= *(Macaca|Cercopithecus|Ateles|Saimiri|Cebus|Sapajus|Papio|Colobus)/',
 }
 
 

@@ -9,7 +9,7 @@ import pets as P
 # tie: "neat", "loose", "open" (just an open collar) or None. bag: carried while walking.
 Look = namedtuple("Look", "tie glasses bag", defaults=(None, False, False))
 TIES = {"dog": "#3F73C4", "cat": "#D9536A", "bunny": "#7A62C9", "fox": "#2F8F83", "penguin": "#E2574C", "frog": "#E07A2F",
-        "panda": "#D9536A", "redpanda": "#2F7FA8", "hamster": "#5A67C9", "owl": "#2C8763", "turtle": "#C2571A"}
+        "panda": "#D9536A", "redpanda": "#2F7FA8", "hamster": "#5A67C9", "owl": "#2C8763", "turtle": "#C2571A", "monkey": "#C9871F"}
 GLASSES = ("dog", "owl", "fox", "frog", "panda", "turtle")
 CHIN = {"frog": 39, "turtle": 38, "penguin": 43, "owl": 42, "bunny": 47}
 METAL, WOOD = P.rgb("#4A4658"), P.rgb("#4A3A48")
@@ -248,6 +248,10 @@ def plant(p, x, y):
     shape(p, [(x - 13, y - 20), (x + 13, y - 20), (x + 9, y), (x - 9, y)], "#D9794E")
 
 
+def cuddly_toy(p, x, y):
+    P.toy(p, x, y - 20, 0.95, -0.08)
+
+
 def alarm_clock(p, x, y):
     for side in (-1, 1):
         p.oval(x + side * 10, y - 33, 6, 5, "#FFB43F", rot=side * 0.6, outline=2.8)
@@ -259,4 +263,4 @@ def alarm_clock(p, x, y):
 
 
 THINGS = {"dog": bone, "cat": yarn, "bunny": carrots, "fox": folders, "penguin": iced_drink, "frog": plant, "panda": bamboo,
-          "redpanda": tea, "hamster": notes, "owl": coffee, "turtle": alarm_clock}
+          "redpanda": tea, "hamster": notes, "owl": coffee, "turtle": alarm_clock, "monkey": cuddly_toy}
