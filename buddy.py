@@ -1098,6 +1098,7 @@ class Buddy(Gtk.Application):
             self.script = self.visit(self.pet, stay=True)
         try:
             next(self.script)
+            self.draw_confetti()
             self.bubble.step()
             return True
         except StopIteration:
@@ -1185,8 +1186,8 @@ class Buddy(Gtk.Application):
     party = None             # when a little party began, or None
 
     def celebrate(self):
-        self.party = time.monotonic()
         self.frames.clear()                  # everyone puts on a party hat
+        self.party = time.monotonic()
 
     def sound(self):
         if self.cfg["sound"]:
@@ -1472,7 +1473,6 @@ class Buddy(Gtk.Application):
         self.body.paint(pic, self.x - pic.get_width() / 2, self.floor - pic.get_height() + FOOT * scale - up)
         if self.pal:
             self.draw_pal(pose, flip, up)
-        self.draw_confetti()
 
     pal = None               # a second pet that came along
 
@@ -1484,16 +1484,13 @@ class Buddy(Gtk.Application):
         self.second.paint(pic, self.x + SIZE * 0.85 - pic.get_width() / 2, self.floor - pic.get_height() + FOOT - up)
 
     def draw_confetti(self):
-        age = time.monotonic() - self.party if self.party else 99
-        if age > 3 * P.CONFETTI:
-            if self.sky.get_visible():
-                self.sky.clear()
-            return
-        w, h, count = SIZE * 3, SIZE, round(P.CONFETTI * 15)
-        n = int(age * 15) % count
-        if ("confetti", n) not in self.frames:
-            self.frames["confetti", n] = to_pixbuf(P.confetti(w, h, n / 15))
-        self.sky.paint(self.frames["confetti", n], self.x - w / 2, self.floor - h)
+        """The party popper beside the pet. It goes off once."""
+        age = time.monotonic() - self.party if self.party else P.CONFETTI
+        if age < P.CONFETTI:
+            w, h = (round(SIZE * k) for k in P.PARTY)
+            self.sky.paint(to_pixbuf(P.confetti(w, h, age)), self.x - w / 2, self.floor - h)
+        elif self.sky.get_visible():
+            self.sky.clear()
 
     # ---- work clothes ------------------------------------------------------
     smart = False                            # dressed for work?

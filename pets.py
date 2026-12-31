@@ -890,28 +890,72 @@ def heart(size):
     return to_image(surface)
 
 
-CONFETTI = 3.0              # seconds for one loop
+CONFETTI = 4.0              # seconds from the popper turning up until the last piece is gone
+POP = 0.35                  # when it goes off
+PARTY = (3.4, 2)            # how wide and tall the picture is, in pets
+
+
+def popper(p, t):
+    """A party popper, aimed at the pet. It swells before it goes off, then kicks back."""
+    c = p.c
+    size = min(1, t / 0.15) * min(1, max(0, (CONFETTI - 0.6 - t) / 0.3))
+    if size <= 0:
+        return
+    squeeze = 1 + 0.16 * math.sin(min(1, t / POP) * math.pi) if t < POP else 1 - 0.3 * math.exp(-(t - POP) * 9)
+    c.save()
+    c.translate(148, 268)
+    c.rotate(0.42)
+    c.scale(size / squeeze, size * squeeze)
+    cone = [(-4, 2), (-17, -42), (17, -42), (4, 2)]
+    c.move_to(*cone[0])
+    for x, y in cone[1:]:
+        c.line_to(x, y)
+    c.close_path()
+    shape = c.copy_path()
+    c.set_source_rgb(*rgb("#5B8DEF"))
+    c.fill()
+    c.save()
+    c.append_path(shape)
+    c.clip()
+    for y in (-8, -24, -40):
+        p.limb_plain(-22, y + 5, 22, y - 5, 6, "#FFC24B")
+    c.restore()
+    c.append_path(shape)
+    c.set_line_width(3.4)
+    c.set_line_join(cairo.LINE_JOIN_ROUND)
+    c.set_source_rgb(*p.line)
+    c.stroke()
+    p.oval(0, -42, 17, 5, "#FFE9B8" if t < POP else "#33293D", outline=3)
+    c.restore()
 
 
 def confetti(w, h, t):
-    """One frame of falling confetti."""
+    """One frame of a party popper going off once: up in a burst, then fluttering to the ground."""
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
     c = cairo.Context(surface)
-    c.scale(h / 140, h / 140)
-    wide, rnd = w / h * 140, random.Random(7)
-    for i in range(46):
-        x, y0, speed = rnd.random() * wide, rnd.random(), rnd.choice((1, 1, 2))
+    c.scale(h / 280, h / 280)
+    rnd, since = random.Random(7), t - POP
+    for i in range(70):
+        # Fast at first, then the air slows it down until it only drifts.
+        aim, push, drift, spin = rnd.gauss(0.42, 0.3), rnd.uniform(360, 880), rnd.uniform(100, 150), rnd.uniform(-7, 7)
         turn, sway = rnd.random() * TAU, rnd.random() * TAU
-        fall = (y0 + speed * t / CONFETTI) % 1
-        beat = TAU * t / CONFETTI
+        if since <= 0:
+            continue
+        gone = (1 - math.exp(-3 * since)) / 3
+        x = 166 + math.sin(aim) * push * gone + math.sin(since * 5 + sway) * 5 * min(1, since)
+        y = 228 + drift * since - (math.cos(aim) * push + drift) * gone
+        seen = min(1, (276 - y) / 14, (CONFETTI - t) / 0.5)          # it fades as it lands
+        if seen <= 0:
+            continue
         c.save()
-        c.translate(x + math.sin(beat * 2 + sway) * 5, fall * 140)
-        c.rotate(turn + beat)
-        c.scale(1, 0.35 + 0.65 * abs(math.cos(beat + sway)))
-        c.rectangle(-3.6, -2.4, 7.2, 4.8)
-        c.set_source_rgba(*rgb(("#FF6F91", "#FFC24B", "#5BC8AF", "#5B8DEF", "#A66BD4")[i % 5]), min(1, fall * 6, (1 - fall) * 6))
+        c.translate(x, y)
+        c.rotate(turn + spin * gone * 3)
+        c.scale(1, 0.35 + 0.65 * abs(math.cos(since * 6 + sway)))
+        c.rectangle(-4, -2.7, 8, 5.4)
+        c.set_source_rgba(*rgb(("#FF6F91", "#FFC24B", "#5BC8AF", "#5B8DEF", "#A66BD4")[i % 5]), seen)
         c.fill()
         c.restore()
+    popper(Pen(c, "#33293D"), t)
     return to_image(surface)
 
 
