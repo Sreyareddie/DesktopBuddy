@@ -614,7 +614,7 @@ def front(p, pet, pose, t):
         p.oval(100, 160, 25, 27, lt, outline=0)
         for side in (-1, 1):
             p.oval(100 + side * 20, 183, 16, 9, dk if pet in DARK_PAWS else m if pet == "turtle" else lt)
-    if pet == "monkey" and not p.look:        # at work, the toy sits next to the laptop instead
+    if pet == "monkey" and not p.look and not p.lent:        # at work, the toy sits next to the laptop instead
         sway = math.sin(t * 4.4) * 0.12 if happy else 0
         toy(p, 100, 170 + breath * 0.6, 0.86, sway - 0.1)
         for side in (-1, 1):
@@ -860,12 +860,13 @@ def to_image(surface):
                             surface.get_stride(), 1).convert("RGBA")
 
 
-def render(pet, size, pose="sit", t=0.0, wear=None, look=None):
+def render(pet, size, pose="sit", t=0.0, wear=None, look=None, lent=False):
+    """One picture of a pet. lent means the monkey's toy is somewhere else."""
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
     c = cairo.Context(surface)
     c.scale(size / UNITS, size / UNITS)
     p = Pen(c, PETS[pet]["line"])
-    p.wear, p.look = wear, look
+    p.wear, p.look, p.lent = wear, look, lent
     if pet in ("bunny", "fox", "redpanda"):          # tall ears and a long tail need more room
         c.translate(100 + (6 if pose == "walk" else -4), GROUND)
         c.scale(0.9, 0.9)
@@ -1015,6 +1016,71 @@ def hoop(scale, sway=0.0):
         c.set_source_rgb(*colour)
         c.stroke_preserve()
     c.new_path()
+    return to_image(surface)
+
+
+CUPS = (45, 130, 215)      # where the three cups stand, in units of a picture 260 wide and 200 tall
+
+
+def cups(w, h, places, lifts, toy_at=None):
+    """Three cups. places holds (x, depth) for each, lifts how far each is up, and toy_at where the toy shows."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    c = cairo.Context(surface)
+    c.scale(h / 200, h / 200)
+    p = Pen(c, "#7A2F3E")
+    if toy_at is not None:
+        toy(p, toy_at, 165, 0.92)
+    for i in sorted(range(3), key=lambda i: places[i][1]):      # the ones further back first
+        x, depth = places[i]
+        c.save()
+        c.translate(x, 192 + depth * 5 - lifts[i] * 86)
+        c.scale(1 + depth * 0.07, 1 + depth * 0.07)
+        c.move_to(-33, 0)
+        c.line_to(-24, -72)
+        c.curve_to(-22, -80, 22, -80, 24, -72)
+        c.line_to(33, 0)
+        c.curve_to(20, 5, -20, 5, -33, 0)
+        c.close_path()
+        shape = c.copy_path()
+        p.finish("#EF6F7F", 0)
+        c.save()
+        c.append_path(shape)
+        c.clip()
+        p.limb_plain(-40, -24, 40, -24, 11, "#FFE9D6")
+        c.restore()
+        c.append_path(shape)
+        c.set_source_rgb(*p.line)
+        c.set_line_width(4)
+        c.stroke()
+        p.glow(-12, -54, 8, 15, WHITE, 0.45)
+        c.restore()
+    return to_image(surface)
+
+
+def flies(w, h, scale, spots, tongue, t):
+    """The frog's snack time: flies at the given spots, and its tongue from one point to another."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    c = cairo.Context(surface)
+    c.scale(scale, scale)
+    p = Pen(c, "#3B3447")
+    if tongue:
+        x0, y0, x1, y1 = (v / scale for v in tongue)
+        p.line = rgb("#A8324A")
+        p.limb(x0, y0, x1, y1, 7, "#FF7C93")
+        p.oval(x1, y1, 8, 7, "#FF7C93", outline=3)
+        p.line = rgb("#3B3447")
+    for i, (x, y) in enumerate(spots):
+        c.save()
+        c.translate(x / scale, y / scale)
+        c.scale(1.15, 1.15)
+        flap = math.sin(t * 60 + i * 2)
+        for side in (-1, 1):
+            p.oval(side * 8, -8 - flap * 2, 8, 5, "#DDF1FB", rot=side * (-0.6 - flap * 0.35), outline=2)
+        p.oval(0, 0, 9, 7.5, "#6B6480", outline=2.6)
+        for side in (-1, 1):
+            p.oval(side * 4, -3, 3.4, 3.8, WHITE, outline=0, shade=False)
+            p.oval(side * 3.6, -2.6, 1.7, 2, EYE, outline=0, shade=False)
+        c.restore()
     return to_image(surface)
 
 

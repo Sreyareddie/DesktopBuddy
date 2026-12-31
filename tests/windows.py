@@ -1,5 +1,5 @@
 """Play now, saving, topics, friends, sound and settings."""
-from harness import B, app, check, press, run, saved, until
+from harness import B, app, check, press, run, saved, until, words
 
 a = app(pet=None)
 played = []
@@ -70,7 +70,7 @@ def script():
 
 
 def find(w, name):
-    if isinstance(w, B.Gtk.Button) and getattr(w.get_child(), "get_text", str)() == name:
+    if isinstance(w, B.Gtk.Button) and name in words(w):
         return True
     return isinstance(w, B.Gtk.Container) and any(find(c, name) for c in w.get_children())
 

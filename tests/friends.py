@@ -1,7 +1,7 @@
 """Streaks over weekends, and friendships with each pet: hearts, levels, tricks, gifts and calling one over."""
 from datetime import date
 
-from harness import B, app, check, press, run, saved, until
+from harness import B, app, check, press, run, saved, until, words
 
 a = app(pet=None)
 
@@ -93,12 +93,6 @@ def find(w, name):
     if isinstance(w, B.Gtk.Button):
         return w if name in words(w) else None
     return next((f for c in w.get_children() if (f := find(c, name))), None) if isinstance(w, B.Gtk.Container) else None
-
-
-def words(w):
-    if isinstance(w, B.Gtk.Label):
-        return [w.get_text()]
-    return [t for c in w.get_children() for t in words(c)] if isinstance(w, B.Gtk.Container) else []
 
 
 run(a, script())

@@ -63,9 +63,16 @@ def until(test, seconds):
     return test()
 
 
+def words(w):
+    """Every text inside w."""
+    if isinstance(w, B.Gtk.Label):
+        return [w.get_text()]
+    return [t for c in w.get_children() for t in words(c)] if isinstance(w, B.Gtk.Container) else []
+
+
 def press(w, name):
     """Click the button with this text, somewhere inside w."""
-    if isinstance(w, B.Gtk.Button) and getattr(w.get_child(), "get_text", str)() == name:
+    if isinstance(w, B.Gtk.Button) and name in words(w):
         w.clicked()
         return True
     return isinstance(w, B.Gtk.Container) and any(press(c, name) for c in w.get_children())

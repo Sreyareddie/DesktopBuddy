@@ -115,6 +115,18 @@ window {{ background: transparent; }}
 .card button.right, .card button.right:disabled {{ background: #CFEFD9; }}
 .card button.wrong, .card button.wrong:disabled {{ background: #FBD8D6; }}
 .card button:disabled label {{ color: {INK}; }}
+.card button.tile {{ min-width: {54*S}px; min-height: {54*S}px; padding: 0; border-radius: {14*S}px; background: #F6E3D5; }}
+.card button.tile:hover {{ background: #F0D3BE; }}
+.card button.tile label {{ font-size: {26*S}px; }}
+.card button.tile.open {{ background: #FFFFFF; box-shadow: inset 0 0 0 {2*S}px #EBC7AE; }}
+.card button.tile.done {{ background: #CFEFD9; }}
+.card button.tile.big {{ min-width: {88*S}px; min-height: {70*S}px; opacity: 0.5; }}
+.card button.tile.big label {{ color: #FFFFFF; }}
+.card button.tile.big.lit {{ opacity: 1; box-shadow: 0 0 0 {4*S}px {INK}; }}
+.card button.tile.red, .card button.tile.red:hover {{ background: #E2596B; }}
+.card button.tile.blue, .card button.tile.blue:hover {{ background: #4A84DC; }}
+.card button.tile.green, .card button.tile.green:hover {{ background: #2FA36B; }}
+.card button.tile.gold, .card button.tile.gold:hover {{ background: #DE9A1B; }}
 .card label.title {{ font-weight: bold; }}
 .card .settings {{ background: #FAF8FC; border-radius: {16*S}px; padding: {2*S}px {14*S}px; }}
 .card .setting {{ padding: {8*S}px 0; border-top: {S}px solid #ECE7F0; }}
@@ -539,7 +551,19 @@ class Library(Gtk.Window):
             chip = styled(Gtk.Label(label=name), "chip", f"g{i}")
             chip.set_halign(Gtk.Align.START)
             rows.pack_start(chip, False, False, 0)
-            rows.pack_start(self.in_columns([make_button(C.KINDS[k], lambda k=k: self.start(k)) for k in kinds], 4), False, False, 0)
+            rows.pack_start(self.in_columns([self.activity(k) for k in kinds], 4), False, False, 0)
+
+    def activity(self, kind):
+        """A button that starts this. A game that belongs to a pet shows its face."""
+        b = make_button(C.KINDS[kind], lambda: self.start(kind))
+        if kind in C.OWNER:
+            words = b.get_child()
+            b.remove(words)
+            row = Gtk.Box(spacing=6 * S, halign=Gtk.Align.CENTER)
+            row.pack_start(Gtk.Image.new_from_pixbuf(to_pixbuf(P.face(C.OWNER[kind], 26 * S))), False, False, 0)
+            row.pack_start(words, False, False, 0)
+            b.add(row)
+        return b
 
     def start(self, kind):
         self.hide()
@@ -687,7 +711,7 @@ class Bubble(Popup):
         self.connect("size-allocate", lambda *_: self.place())
 
     def fill(self, pet, kind, text, x, bottom, buttons=(), picks=(), head=None, note=None,
-             text_class=None, bar=False, more=True, setup=None, save=None):
+             text_class=None, bar=False, more=True, setup=None, save=None, tiles=(), across=4):
         if self.get_child():
             self.get_child().destroy()
         self.kind, self.shown = kind, self.shown + 1
@@ -746,6 +770,13 @@ class Bubble(Popup):
                 table.attach(b, n // half, n % half, 1, 1)
             else:
                 box.pack_start(b, False, False, 0)
+        self.tiles = []
+        if tiles:                             # a board of squares, which tile() can change
+            board = Gtk.Grid(column_spacing=8 * S, row_spacing=8 * S, halign=Gtk.Align.CENTER)
+            for i, (words, *look) in enumerate(tiles):
+                self.tiles.append(make_button(words, lambda i=i: self.on_event(("tile", i)), "tile", *look))
+                board.attach(self.tiles[i], i % across, i // across, 1, 1)
+            box.pack_start(board, False, False, 0)
         if buttons or more:
             row = Gtk.Box(spacing=8 * S)
             for key, words in buttons:
@@ -775,6 +806,14 @@ class Bubble(Popup):
         self.resize(1, 1)
         self.show_all()
         self.place()
+
+    def tile(self, i, words=None, **looks):
+        """Change what a tile says, or switch some of its looks on or off."""
+        if words is not None:
+            self.tiles[i].get_child().set_text(words)
+        ctx = self.tiles[i].get_style_context()
+        for name, on in looks.items():
+            (ctx.add_class if on else ctx.remove_class)(name)
 
     def progress(self, k):
         self.bar.set_size_request(max(8 * S, round(230 * S * min(1, k))), -1)
@@ -941,6 +980,7 @@ class Buddy(Gtk.Application):
         self.body = Sprite(self.area)
         self.extra = Sprite(self.area)       # the ball, or a heart
         self.hoop = Sprite(self.area)
+        self.stage = Sprite(self.area)       # the cups, or the flies
         self.second = Sprite(self.area)      # a pet that came along
         self.sky = Sprite(self.area)         # confetti, which lets clicks through
         self.sky.connect_after("map", ignore_clicks)          # GTK resets this while a window opens
@@ -960,6 +1000,8 @@ class Buddy(Gtk.Application):
             w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.body.connect("button-press-event", self.on_click)
         self.second.connect("button-press-event", self.on_click)
+        self.stage.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.stage.connect("button-press-event", self.on_stage)
         self.body.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK)
         self.body.connect("enter-notify-event", lambda *_: self.on_point())
         self.extra.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
@@ -1156,14 +1198,15 @@ class Buddy(Gtk.Application):
         return False
 
     def play(self, kind):
-        """Start an activity right now, whatever is going on."""
+        """Start an activity right now, whatever is going on. If it's one pet's own game, that pet brings it."""
+        pet = C.OWNER.get(kind)
         self.library.hide()
         self.pausing = False
         self.opts.kind = kind
         if self.script is None:
-            self.start_visit()
+            self.start_visit(pet)
         else:
-            self.jump = True                 # the next frame switches over
+            self.pet, self.jump = pet or self.pet, True      # the next frame switches over
 
     def call(self, pet):
         """Bring this pet over, also if another one is out."""
@@ -1203,10 +1246,10 @@ class Buddy(Gtk.Application):
 
     def clear(self):
         """Put away everything but the pet."""
-        for w in (self.extra, self.hoop, self.second, self.sky):
+        for w in (self.extra, self.hoop, self.stage, self.second, self.sky):
             w.clear()
         self.bubble.hide()
-        self.pal = None
+        self.pal, self.lent = None, False
 
     now = staticmethod(datetime.now)
 
@@ -1312,6 +1355,13 @@ class Buddy(Gtk.Application):
 
     def send(self, event):
         self.event = event
+
+    def on_stage(self, _w, e):
+        if e.button == 3:
+            self.show_panel()
+        elif e.button == 1 and e.type == Gdk.EventType.BUTTON_PRESS:
+            self.send(("at", e.x_root, e.y_root))
+        return True
 
     startled = 0             # when the pet was last surprised
 
@@ -1555,10 +1605,10 @@ class Buddy(Gtk.Application):
             look = look._replace(tie=None)
         pet = pet or self.pet
         if scale != 1.0 or pose in ("blink", "yawn"):        # rare, so not worth keeping
-            return to_pixbuf(P.render(pet, round(SIZE * scale), pose, n * loop / count, self.outfit(), look))
-        k = (pet, pose, flip, n, look)
+            return to_pixbuf(P.render(pet, round(SIZE * scale), pose, n * loop / count, self.outfit(), look, self.lent))
+        k = (pet, pose, flip, n, look, self.lent)
         if k not in self.frames:
-            pic = to_pixbuf(P.render(pet, round(SIZE), pose, n * loop / count, self.outfit(), look))
+            pic = to_pixbuf(P.render(pet, round(SIZE), pose, n * loop / count, self.outfit(), look, self.lent))
             self.frames[k] = pic.flip(True) if flip else pic
         return self.frames[k]
 
@@ -1730,7 +1780,8 @@ class Buddy(Gtk.Application):
             return kind
         if self.lesson_due():
             return "learn"
-        on = [k for k in C.KINDS if k not in C.TIMED and not (self.pal and k in C.GROUPS["Play"][1]) and k not in self.cfg["off"] and (k in WORK_KINDS or not self.working())]
+        on = [k for k in C.KINDS if k not in C.TIMED and not (self.pal and k in C.GROUPS["Play"][1])
+              and C.OWNER.get(k, self.pet) == self.pet and k not in self.cfg["off"] and (k in WORK_KINDS or not self.working())]
         # AI news, AI articles and the person's own topics come up more often than the rest.
         loved = [k for k in ("ai", "news", "topics") if k in on and getattr(self.feeds, k) and k != self.last_kind]
         if loved and random.random() < 0.2 + 0.1 * len(loved):
@@ -1755,6 +1806,8 @@ class Buddy(Gtk.Application):
         ax, _, aw, _ = self.area
         if called:
             self.pet = called                # the one whose face was clicked
+        elif self.opts.kind in C.OWNER and not self.opts.pet:
+            self.pet = C.OWNER[self.opts.kind]
         else:
             self.new_pet()
         self.dress(self.opts.kind)
@@ -2615,6 +2668,295 @@ class Buddy(Gtk.Application):
         text = (f"All {goal} times, in {took:.0f} seconds. Sharp eyes!" if caught == goal
                 else f"You caught me {some(caught, 'time')} out of {goal}." if caught else "I'm a very good hider.")
         return (yield from self.read(kind, text, head=head, happy=True))
+
+
+    # ---- the pets' own games -----------------------------------------------
+    lent = False             # is the monkey's toy under a cup?
+
+    def game(self, kind, intro, play):
+        """Explain a game, play it as often as they like, and hand out hearts.
+
+        play is a script that returns (hearts, headline, text), or how the visit goes on if it was cut short.
+        """
+        ev = yield from self.read(kind, intro, [("go", "Let's play")], head=C.KINDS[kind] + "?")
+        while ev in ("go", "again"):
+            try:
+                out = yield from play(kind)
+            finally:
+                self.stage.clear()
+                self.lent = False
+            if isinstance(out, str):
+                return out
+            hearts, head, text = out
+            self.bubble.hide()
+            if hearts:
+                self.earn(hearts=hearts)
+                yield from self.hop(2)
+            ev = yield from self.read(kind, text, [("again", "Play again")], head=head, happy=bool(hearts))
+        return ev
+
+    def quits(self):
+        """Did they ask to stop? Returns how the visit goes on, or None. Other clicks stay where they are."""
+        if self.event in (BYE, NEXT, "pet"):
+            ev, self.event = self.event, None
+            return NEXT if ev == "pet" else ev
+        return None
+
+    def spend(self, seconds, happy=False):
+        """Let some time pass. Returns early, with how the visit goes on, if they want to stop."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if ev := self.quits():
+                return ev
+            self.idle(happy)
+            yield
+        return None
+
+    def tile_click(self, seconds=45):
+        """Wait for a click on one of the bubble's tiles, and return its number, or how the visit goes on."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if ev := self.quits():
+                return ev
+            ev, self.event = self.event, None
+            if isinstance(ev, tuple) and ev[0] == "tile":
+                return ev[1]
+            self.idle()
+            yield
+        return "timeout"
+
+    # The monkey's cups
+    SHUFFLES = ((4, 0.55), (6, 0.42), (8, 0.31))       # for each round: how many swaps, and seconds for one
+
+    def do_cups(self, kind):
+        return (yield from self.game(kind, "I'll hide my toy under a cup and shuffle. Three rounds, faster each time!", self.play_cups))
+
+    def play_cups(self, kind):
+        w, h = round(SIZE * 1.625), round(SIZE * 1.25)
+        left, won = self.x + SIZE * 0.62, 0
+        slots = [0, 1, 2]                    # which place each cup is at
+
+        def show(places=None, lifts=(0, 0, 0), toy=False):
+            places = places or [(P.CUPS[s], 0) for s in slots]
+            pic = P.cups(w, h, places, lifts, P.CUPS[slots[self.toy]] if toy else None)
+            self.stage.paint(to_pixbuf(pic), left, self.floor - h * 192 / 200)
+
+        def lift(cups, down=False, seconds=0.35):
+            began = time.monotonic()
+            while (t := (time.monotonic() - began) / seconds) < 1:
+                k = math.sin(t * math.pi / 2)
+                show(lifts=[(1 - k if down else k) if i in cups else 0 for i in range(3)], toy=True)
+                self.idle()
+                yield
+        for n, (swaps, seconds) in enumerate(self.SHUFFLES):
+            self.toy = random.randrange(3)
+            self.lent = True
+            self.say(kind, "Keep an eye on my toy!", setup=f"Round {n + 1} of {len(self.SHUFFLES)}")
+            yield from lift([self.toy])
+            if ev := (yield from self.spend(0.9)):
+                return ev
+            yield from lift([self.toy], down=True)
+            for _ in range(swaps):
+                a, b = random.sample(range(3), 2)
+                began = time.monotonic()
+                while (t := (time.monotonic() - began) / seconds) < 1:
+                    if ev := self.quits():
+                        return ev
+                    k, side = (1 - math.cos(t * math.pi)) / 2, math.sin(t * math.pi)
+                    places = [(P.CUPS[s], 0) for s in slots]
+                    places[a] = P.CUPS[slots[a]] + (P.CUPS[slots[b]] - P.CUPS[slots[a]]) * k, side
+                    places[b] = P.CUPS[slots[b]] + (P.CUPS[slots[a]] - P.CUPS[slots[b]]) * k, -side
+                    show(places)
+                    self.idle()
+                    yield
+                slots[a], slots[b] = slots[b], slots[a]
+            show()
+            self.say(kind, "Which cup is it under?", setup=f"Round {n + 1} of {len(self.SHUFFLES)}")
+            pick, end = None, time.monotonic() + 45
+            while pick is None:
+                if ev := self.quits():
+                    return ev
+                if time.monotonic() > end:
+                    return "timeout"
+                ev, self.event = self.event, None
+                if isinstance(ev, tuple) and ev[0] == "at":
+                    x = (ev[1] - left) / h * 200
+                    pick = next((i for i in range(3) if abs(P.CUPS[slots[i]] - x) < 38), None)
+                self.idle()
+                yield
+            right = pick == self.toy
+            won += right
+            yield from lift({pick} if right else {pick, self.toy})
+            self.say(kind, "There it is!" if right else "It was over here!", head="Yes!" if right else "Oh no!")
+            if ev := (yield from self.spend(1.4, happy=right)):
+                return ev
+            yield from lift({pick} if right else {pick, self.toy}, down=True)
+        if won == 3:
+            return won, "You can't be fooled!", "All three! How do you do that?"
+        if won:
+            return won, "Good eyes!", f"You found my toy {some(won, 'time')} out of 3."
+        return won, "Got you!", "Even I nearly lost track of it."
+
+    # The frog's flies
+    FLIES = 12
+
+    def do_flies(self, kind):
+        return (yield from self.game(kind, f"{self.FLIES} flies are coming. Click them, and I'll do the rest!", self.play_flies))
+
+    def play_flies(self, kind):
+        self.bubble.hide()
+        ax, ay, aw, _ = self.area
+        w, h = round(SIZE * 5.4), round(SIZE * 3.2)
+        left, top = min(max(self.x - w / 2, ax), ax + aw - w), self.floor - h
+        mouth = self.x - left, h - SIZE * 0.5
+        self.swarm, sent, caught, tongue, due = [], 0, 0, None, time.monotonic() + 0.4
+        while sent < self.FLIES or self.swarm or tongue:
+            if ev := self.quits():
+                return ev
+            now = time.monotonic()
+            if sent < self.FLIES and now > due and len(self.swarm) < 3:
+                side = random.choice((-1, 1))
+                self.swarm.append(dict(born=now, side=side, y=random.uniform(0.12, 0.6) * h, swing=random.uniform(2.2, 4), phase=random.random() * 6,
+                                       stay=random.uniform(3.2, 4) - sent * 0.09))
+                sent, due = sent + 1, now + random.uniform(0.7, 1.2)
+            for f in self.swarm:             # across, up and down, and back a little now and then
+                t = (now - f["born"]) / f["stay"]
+                along = t + math.sin(t * 9 + f["phase"]) * 0.05
+                f["x"] = w * (along if f["side"] > 0 else 1 - along)
+                f["at"] = f["y"] + math.sin(t * f["stay"] * f["swing"] + f["phase"]) * h * 0.09
+            self.swarm = [f for f in self.swarm if now - f["born"] < f["stay"]]
+            ev, self.event = self.event, None
+            if isinstance(ev, tuple) and ev[0] == "at" and not tongue:
+                x, y = ev[1] - left, ev[2] - top
+                near = min(self.swarm, key=lambda f: math.hypot(f["x"] - x, f["at"] - y), default=None)
+                if near and math.hypot(near["x"] - x, near["at"] - y) < 34 * S:
+                    self.swarm.remove(near)
+                    tongue, caught = (now, near["x"], near["at"]), caught + 1
+            line, spots = None, [(f["x"], f["at"]) for f in self.swarm]
+            if tongue:
+                t = (now - tongue[0]) / 0.3
+                if t >= 1:
+                    tongue = None
+                else:
+                    k = math.sin(t * math.pi)
+                    tip = mouth[0] + (tongue[1] - mouth[0]) * k, mouth[1] + (tongue[2] - mouth[1]) * k
+                    line = (*mouth, *tip)
+                    spots.append((tongue[1], tongue[2]) if t < 0.5 else tip)
+            self.stage.paint(to_pixbuf(P.flies(w, h, S, spots, line, now % 60)), left, top)
+            self.idle(bool(line))
+            yield
+        return min(5, (caught + 1) // 2), ("What a feast!" if caught >= self.FLIES * 0.8 else "Yum!" if caught else "I'm still hungry!"), \
+            f"{caught} of {self.FLIES} flies." + (" I'm so full." if caught >= self.FLIES * 0.8 else "")
+
+    # The hamster's pairs
+    SEEDS = ("🌻", "🥜", "🌰", "🌽", "🎃", "🍉")
+
+    def do_pairs(self, kind):
+        return (yield from self.game(kind, "I hid my snacks in pairs. Can you find them all?", self.play_pairs))
+
+    def play_pairs(self, kind):
+        self.deck = random.sample(self.SEEDS * 2, 12)
+        self.say(kind, None, tiles=[("",)] * 12)
+        tries, done, first = 0, set(), None
+        while len(done) < 12:
+            i = yield from self.tile_click()
+            if isinstance(i, str):
+                return i
+            if i in done or i == first:
+                continue
+            self.bubble.tile(i, self.deck[i], open=True)
+            if first is None:
+                first = i
+                continue
+            tries += 1
+            if self.deck[i] == self.deck[first]:
+                done |= {i, first}
+                for n in (i, first):
+                    self.bubble.tile(n, done=True)
+            else:
+                if ev := (yield from self.spend(0.9)):
+                    return ev
+                for n in (i, first):
+                    self.bubble.tile(n, "", open=False)
+            first = None
+        if ev := (yield from self.spend(0.6, happy=True)):
+            return ev
+        return 3 if tries <= 10 else 2 if tries <= 14 else 1, "All found!", f"It took you {tries} tries." + (" What a memory!" if tries <= 10 else "")
+
+    # The red panda's pattern
+    COLOURS = (("●", "red"), ("▲", "blue"), ("■", "green"), ("★", "gold"))
+    LONGEST = 7
+
+    def do_copy(self, kind):
+        return (yield from self.game(kind, "Watch the colours, then repeat them. One more each time!", self.play_copy))
+
+    def play_copy(self, kind):
+        self.pattern = [random.randrange(4)]
+        self.say(kind, None, head="Watch...", tiles=[(sign, "big", colour) for sign, colour in self.COLOURS], across=2)
+        while True:
+            self.pattern.append(random.randrange(4))
+            self.bubble.head.set_text("Watch...")
+            self.watching = True
+            if ev := (yield from self.spend(0.7)):
+                return ev
+            for i in self.pattern:
+                self.bubble.tile(i, lit=True)
+                if ev := (yield from self.spend(0.45)):
+                    return ev
+                self.bubble.tile(i, lit=False)
+                if ev := (yield from self.spend(0.16)):
+                    return ev
+            self.event, self.watching = None, False
+            self.bubble.head.set_text("Your turn!")
+            for right in self.pattern:
+                i = yield from self.tile_click(20)
+                if isinstance(i, str):
+                    return i
+                self.bubble.tile(i, lit=True)
+                if i != right:
+                    self.startled = time.monotonic()
+                    self.bubble.head.set_text("Oops!")
+                    if ev := (yield from self.spend(1.2)):
+                        return ev
+                    got = len(self.pattern) - 1
+                    return max(0, got - 1), "So close!" if got > 3 else "Oops!", f"You remembered {got} in a row." if got > 1 else "Shall we try again?"
+                if ev := (yield from self.spend(0.2)):
+                    return ev
+                self.bubble.tile(i, lit=False)
+            if len(self.pattern) == self.LONGEST:
+                return 5, "Perfect!", f"All {self.LONGEST} in a row. You beat me!"
+
+    # The owl's quiz
+    QUESTIONS, THINK = 5, 10                 # how many, and seconds for each
+
+    def do_quick(self, kind):
+        return (yield from self.game(kind, f"{self.QUESTIONS} questions, true or false, {self.THINK} seconds each. Ready?", self.play_quick))
+
+    def play_quick(self, kind):
+        won = 0
+        for n in range(self.QUESTIONS):
+            q, true, *why = self.bag.pick("truth", self.feeds.more("truth"), C.TRUTH)
+            self.answer = "yes" if true else "no"
+            count = f"Question {n + 1} of {self.QUESTIONS} · {won} right"
+            self.say(kind, q, setup=count, bar=True, picks=[("yes", "True"), ("no", "False")])
+            began, ev = time.monotonic(), None
+            while (t := (time.monotonic() - began) / self.THINK) < 1 and ev not in ("yes", "no"):
+                if stop := self.quits():
+                    return stop
+                ev, self.event = self.event, None
+                self.bubble.progress(1 - t)
+                self.idle()
+                yield
+            right = ev == self.answer
+            won += right
+            marks = [(None, f"✓  {name}" if key == self.answer else name, "right" if key == self.answer else "wrong" if key == ev else "plain")
+                     for key, name in (("yes", "True"), ("no", "False"))]
+            self.say(kind, why[0] if why and why[0] else q, setup=count, picks=marks,
+                     head="Right!" if right else "Too slow!" if ev not in ("yes", "no") else "Not quite!")
+            if stop := (yield from self.spend(2.4, happy=right)):
+                return stop
+        self.progress.solved += won
+        return won, "Perfect score!" if won == self.QUESTIONS else "Well done!" if won > 2 else "Tricky ones!", f"{won} of {self.QUESTIONS} right."
 
 
 def main():

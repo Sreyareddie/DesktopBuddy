@@ -7,7 +7,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 JOBS = ["basics.py", "corner.py", "windows.py", "work.py", "news.py", "extras.py", "friends.py", "habits.py", "games.py catch", "games.py hoops",
         "activities.py ai brief topics news today dyk animal science word", "activities.py riddle trivia joke rather emoji stretch water",
-        "activities.py scramble number odd truth", "activities.py breathe", "activities.py eyes treat", "activities.py catch hide", "activities.py hoops"]
+        "activities.py scramble number odd truth", "minigames.py cups", "minigames.py flies", "minigames.py pairs quick", "minigames.py copy", "activities.py breathe", "activities.py eyes treat", "activities.py catch hide", "activities.py hoops"]
 env = {k: v for k, v in os.environ.items() if k not in ("BUDDY_SCALE", "GDK_SCALE")}
 running = [(j, subprocess.Popen([sys.executable, *j.split()], cwd=HERE, env=env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)) for j in JOBS]
