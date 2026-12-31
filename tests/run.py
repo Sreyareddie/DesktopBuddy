@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-JOBS = ["basics.py", "corner.py", "windows.py", "work.py", "news.py", "games.py catch", "games.py hoops",
+JOBS = ["basics.py", "corner.py", "windows.py", "work.py", "news.py", "extras.py", "games.py catch", "games.py hoops",
         "activities.py ai brief topics news today dyk animal science word", "activities.py riddle trivia joke rather emoji stretch water",
         "activities.py scramble number odd truth", "activities.py breathe", "activities.py eyes treat", "activities.py catch hide", "activities.py hoops"]
 env = {k: v for k, v in os.environ.items() if k not in ("BUDDY_SCALE", "GDK_SCALE")}

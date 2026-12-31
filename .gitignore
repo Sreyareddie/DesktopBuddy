@@ -4,6 +4,8 @@ saved.json
 progress.json
 history.json
 found.json
+lessons.json
+questions.json
 *.tmp
 
 # Made by the app

@@ -43,6 +43,8 @@ news = C.merge([C.Story(t, f"https://example.com/{i}", by, now - h * 3600, point
     ("Senate passes data centre bill", "Wired", 1, 0), ("Why I stopped using Claude", C.HACKER_NEWS, 3, 2500),
     ("Bank uses Claude to improve service", "Anthropic", 1, 0), ("Old chips found in a museum", "Wired", 60, 0)))])
 check("reports of the same story become one, led by the lab", news[0].title == "Introducing Claude Opus 9.9" and news[0].sites == 2)
+check("the week leaves out opinions and tips", [s.title for s in C.top_of_week([C.Story(t, t, t, now) for t in (
+    "Lab opens its model", "AI is fine | A Writer", "How to use AI", "6 ways to use AI", "‘I like AI’: a singer speaks")])] == ["Lab opens its model"])
 check("only the launch is big news", [s.major for s in news] == [True] + [False] * 4)
 check("older news comes last", news[-1].title.startswith("Old chips"))
 check("unusable tools are dropped", C.tidy_tools([{"repo": "a/b"}, {"repo": "../../x/y"}, {"repo": "a"}, 3]) == [{"name": "b", "repo": "a/b"}])
@@ -79,6 +81,7 @@ check("every pet draws in every pose, outfit and work look", True)
 check("movements loop without a jump", all(
     max(abs(a - b) for a, b in zip(P.render(pet, 60, pose, 0).tobytes(), P.render(pet, 60, pose, P.LOOP[pose]).tobytes())) < 12
     for pet in P.PETS for pose in P.LOOP))
+check("so does the confetti", P.confetti(120, 40, 0).tobytes() == P.confetti(120, 40, P.CONFETTI).tobytes())
 smart = office.Look("neat", True, True)
 check("the walk to work loops too", all(
     max(abs(a - b) for a, b in zip(P.render(pet, 60, "walk", 0, None, smart).tobytes(),

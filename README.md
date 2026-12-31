@@ -12,7 +12,7 @@ It stays out of your way. When it's time, a small pet face waits in the bottom r
 
 | | |
 |---|---|
-| **Read** | AI news, a daily AI brief, AI articles, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
+| **Read** | AI news, a daily AI brief, the week in AI, a daily lesson, AI articles, topics you choose, on this day, did you know, animal facts, space and science, word of the day |
 | **Puzzles and laughs** | Riddles, trivia, jokes, would you rather, guess the emoji, word scramble, what comes next, odd one out, true or false |
 | **Rest** | Breathing, eye break, tiny stretch, water nudge |
 | **Play** | Catch, basketball, treats and pats, hide and seek |
@@ -65,6 +65,8 @@ You need Ubuntu with the GNOME desktop. It has been tested on Ubuntu 26.04 with 
 - **Presenting?** Turn on Do Not Disturb and the corner face stays hidden.
 - **Friends:** pats, treats, games and breaks earn hearts, and hearts unlock outfits.
 - **Hide and seek:** the pet peeks in from any side of the screen, and gets faster each time. Catch it three times to win.
+- **Habits:** the cat dozes off if you leave it waiting, the dog chases a ball in, and the owl loves facts. Now and then two pets come together.
+- **Special days:** pets wish you a happy new year, throw a small party for a streak of days with a break, and celebrate your birthday if you add it under **Friends**.
 - **Sounds** are off until you switch them on in settings.
 - **From a terminal:** `python3 buddy.py --kind hoops` starts basketball, even if the app is already running. `python3 buddy.py --help` lists the rest.
 
@@ -79,10 +81,11 @@ At work, pets wear a tie and bring a laptop and something of their own. They loo
 ## Keeping up with AI
 
 - **AI news** starts with today's biggest stories. Reports of the same story are joined, and the more places cover it, the higher it goes.
-- **AI brief:** on weekdays, the corner face says "Your AI brief" at an hour you choose in settings (9 am to begin with). Click it for the top five stories, and click a story to read it.
+- **AI brief:** on weekdays, the corner face says "Your AI brief" at an hour you choose in settings (9 am to begin with). Go below 5 am to choose **At login**, for the first time you're at the computer that day. Click it for the top five stories, and click a story to read it.
+- **Week in AI:** on Fridays from 3 pm, the ten biggest stories of the past week in one list, including ones you've seen. The app collects them while it runs, so the first week may be short.
 - **Big news alerts:** when an AI lab launches a new model, or at least four places cover the same story, the face says "Big AI news". That happens twice a day at most, and you can switch it off in settings.
 
-Both wait while you're on Do Not Disturb. To also see new versions of your tools in the brief, add their GitHub projects to `settings.json` while the app is closed:
+All of these wait while you're on Do Not Disturb. To also see new versions of your tools in the brief, add their GitHub projects to `settings.json` while the app is closed:
 
 ```json
 "tools": [{"name": "Django", "repo": "django/django"}]
@@ -104,17 +107,34 @@ Learning something? Add it to `settings.json` while the app is closed, and AI ar
 
 **My topics** shows the list, and you can remove topics there.
 
+### Daily lesson
+
+Once you have learning topics, a pet brings one article a day as a lesson, starting with the topic you've read least about. If you open it, you get a question about that topic on a later day. **My topics** shows how each one is going.
+
+The questions are your own. Put them in a file called `questions.json` in the app's folder, under the same topic names, and restart the app. Without it, you still get the articles.
+
+```json
+{
+  "Databases": [
+    {"q": "What does an index speed up?", "right": "Finding rows",
+     "wrong": ["Adding rows", "Deleting tables"], "why": "Writes get a little slower in return."}
+  ]
+}
+```
+
 ## Your data
 
 There is no account. Your settings, saved items and progress stay in files in the app's folder:
 
 | File | What it holds |
 |---|---|
-| `settings.json` | Settings, topics, learning topics and tools |
+| `settings.json` | Settings, topics, learning topics, tools and your birthday |
 | `saved.json` | Starred items |
 | `progress.json` | Hearts, breaks and puzzles |
 | `history.json` | What you've already seen. Delete it to start fresh |
-| `found.json` | Items downloaded so far |
+| `found.json` | Items downloaded so far, and the past week's AI stories |
+| `lessons.json` | How far you are with each learning topic |
+| `questions.json` | Your own questions, if you add any |
 
 The app goes online to fetch new items. If you add topics, they are sent to Google News as searches. Learning topics are matched on your computer, and only their `tags` are requested from Medium.
 
@@ -137,11 +157,12 @@ News refreshes about every half hour, and articles every two hours. The app make
 | `pets.py` | Draws the pets and their outfits |
 | `office.py` | Work clothes, laptops and desk things |
 | `content.py` | What the pets say, and where it comes from |
+| `lessons.py` | Keeps track of the daily lessons |
 | `puzzles.py` | Word scrambles, number patterns and odd one out |
 | `sounds.py` | Makes the sounds |
 | `install.py` | Adds and removes the menu icon and login start |
 
-Run the tests with `python3 tests/run.py`. They take under a minute, and pets will pop up on your screen. Add `-v` for details.
+Run the tests with `python3 tests/run.py`. They take about a minute, and pets will pop up on your screen. Add `-v` for details.
 
 ## License
 

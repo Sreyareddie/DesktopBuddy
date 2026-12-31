@@ -4,6 +4,7 @@ render(pet, size, pose, t) returns a PIL RGBA image, where t is the time in
 seconds. Poses: sit, blink, yawn, happy (facing you) and walk (heading right).
 """
 import math
+import random
 
 import cairo
 from PIL import Image
@@ -30,7 +31,7 @@ TAU = 2 * math.pi
 DARK_PAWS = ("fox", "panda", "redpanda")
 TAILS = ("dog", "cat", "bunny", "fox", "redpanda")
 BIRDS = ("penguin", "owl")
-LOOP = {"sit": TAU / 1.1, "blink": TAU / 1.1, "happy": TAU / 2.2, "walk": TAU / 11, "yawn": TAU / 1.1}
+LOOP = {"sit": TAU / 1.1, "blink": TAU / 1.1, "happy": TAU / 2.2, "walk": TAU / 11, "yawn": TAU / 1.1, "nap": TAU / 1.1}
 
 
 def rgb(c):
@@ -577,6 +578,38 @@ def front(p, pet, pose, t):
     c.restore()
 
 
+def nap(p, pet, t):
+    """Curled up asleep, with a few Zs drifting off."""
+    k = PETS[pet]
+    m, dk, lt = k["main"], k["dark"], k["light"]
+    c = p.c
+    breath = math.sin(t * 1.1)
+    if pet in TAILS:
+        tail(p, pet, 150, 164, 1, t, 1.1)
+    if pet == "turtle":
+        p.oval(118, 152, 56, 38 + breath, k["shell"])
+    else:
+        p.oval(114, 160, 54, 31 + breath * 1.6, dk if pet in BIRDS else m)
+    paw = BEAK if pet in BIRDS else dk if pet in DARK_PAWS else m if pet in ("turtle", "frog") else lt
+    for x in (112, 142):
+        p.oval(x, 185, 15, 7, paw)
+    c.save()
+    c.translate(78, {"bunny": 150, "penguin": 146, "owl": 148}.get(pet, 146) + breath)
+    c.rotate(-0.1)
+    c.scale(0.9, 0.9)
+    head(p, pet, "blink", 0, 0)
+    c.restore()
+    for i in range(3):
+        rise = (t * 1.1 / TAU + i / 3) % 1
+        size, x, y = 6 + rise * 8, 132 + rise * 26 + math.sin(rise * 7) * 4, 104 - rise * 66
+        c.set_source_rgba(*p.line, min(1, rise * 5, (1 - rise) * 3))
+        c.set_line_width(2.5 + rise * 1.5)
+        c.move_to(x - size / 2, y - size / 2)
+        for dx, dy in ((1, -1), (-1, 1), (1, 1)):
+            c.line_to(x + dx * size / 2, y + dy * size / 2)
+        c.stroke()
+
+
 def commute(p, pet, t):
     """Heading right on two legs, dressed for work, perhaps with a bag in one paw."""
     k = PETS[pet]
@@ -699,6 +732,8 @@ def render(pet, size, pose="sit", t=0.0, wear=None, look=None):
         c.translate(-100, -GROUND)
     if pose == "walk":
         walk(p, pet, t)
+    elif pose == "nap":
+        nap(p, pet, t)
     else:
         front(p, pet, pose, t)
     return to_image(surface)
@@ -852,6 +887,31 @@ def heart(size):
     p = Pen(c, "#C2375A")
     p.finish("#FF6F91", 2.6)
     p.oval(13, 13, 3.4, 2.4, WHITE, rot=-0.6, outline=0, shade=False)
+    return to_image(surface)
+
+
+CONFETTI = 3.0              # seconds for one loop
+
+
+def confetti(w, h, t):
+    """One frame of falling confetti."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    c = cairo.Context(surface)
+    c.scale(h / 140, h / 140)
+    wide, rnd = w / h * 140, random.Random(7)
+    for i in range(46):
+        x, y0, speed = rnd.random() * wide, rnd.random(), rnd.choice((1, 1, 2))
+        turn, sway = rnd.random() * TAU, rnd.random() * TAU
+        fall = (y0 + speed * t / CONFETTI) % 1
+        beat = TAU * t / CONFETTI
+        c.save()
+        c.translate(x + math.sin(beat * 2 + sway) * 5, fall * 140)
+        c.rotate(turn + beat)
+        c.scale(1, 0.35 + 0.65 * abs(math.cos(beat + sway)))
+        c.rectangle(-3.6, -2.4, 7.2, 4.8)
+        c.set_source_rgba(*rgb(("#FF6F91", "#FFC24B", "#5BC8AF", "#5B8DEF", "#A66BD4")[i % 5]), min(1, fall * 6, (1 - fall) * 6))
+        c.fill()
+        c.restore()
     return to_image(surface)
 
 

@@ -20,7 +20,7 @@ from urllib.parse import quote, unquote
 
 # key -> label shown in settings
 KINDS = {
-    "ai": "AI news", "brief": "AI brief", "topics": "My topics", "news": "AI articles", "animal": "Animal facts", "science": "Space & science",
+    "ai": "AI news", "brief": "AI brief", "week": "Week in AI", "learn": "Daily lesson", "topics": "My topics", "news": "AI articles", "animal": "Animal facts", "science": "Space & science",
     "today": "On this day", "dyk": "Did you know", "word": "Word of the day", "riddle": "Riddles",
     "trivia": "Trivia", "joke": "Jokes", "rather": "Would you rather",
     "emoji": "Guess the emoji", "scramble": "Word scramble", "number": "What comes next?",
@@ -31,11 +31,12 @@ KINDS = {
 
 # Settings sections, with the accent colour each one uses in its bubbles
 GROUPS = {
-    "Read": ("#3F73C4", ("ai", "brief", "topics", "news", "today", "dyk", "animal", "science", "word")),
+    "Read": ("#3F73C4", ("ai", "brief", "week", "learn", "topics", "news", "today", "dyk", "animal", "science", "word")),
     "Puzzles & laughs": ("#A04FB5", ("riddle", "trivia", "joke", "rather", "emoji", "scramble", "number", "odd", "truth")),
     "Rest": ("#2C8763", ("breathe", "eyes", "stretch", "water")),
     "Play": ("#C2571A", ("catch", "hoops", "treat", "hide")),
 }
+TIMED = ("brief", "week", "learn")      # these have a time of their own, so they never come up by chance
 COLOURS = {kind: colour for colour, kinds in GROUPS.values() for kind in kinds}
 
 ANIMAL = {
@@ -685,6 +686,33 @@ def get_ai():
     return merge({(i.by, key(i)): i for i in found}.values())
 
 
+def remember(week, stories):
+    """Add today's stories to the week's, joining what's already there, and drop anything older than a week."""
+    week = list(week)
+    for s in stories:
+        same = next((i for i, w in enumerate(week) if w.link == s.link or set(w.titles or (w.title,)) & set(s.titles or (s.title,))), None)
+        if same is None:
+            week.append(s)
+        else:
+            w = week[same]
+            week[same] = w._replace(sites=max(w.sites, s.sites), points=max(w.points, s.points), major=w.major or s.major,
+                                    titles=tuple(dict.fromkeys((*w.titles, *s.titles))))
+    return [s for s in week if s.age() < 7]
+
+
+# Opinion columns, interviews and tips: fine on a normal day, but not among the biggest stories of a week
+NOT_BIG = re.compile(r"^[‘“'\"]| \| |^(?:how to|why|\d+ (?:ways|tips|things))\b", re.I)
+
+
+def top_of_week(week, count=10):
+    """The week's biggest stories, with at most two from the same place. A lab's own news wins a tie."""
+    out = []
+    for s in sorted(week, key=lambda s: (s.rank()[1], s.by not in LABS, -s.at)):
+        if s.age() < 7 and not NOT_BIG.search(s.title) and sum(o.by == s.by for o in out) < 2:
+            out.append(s)
+    return out[:count]
+
+
 def get_releases(tools):
     """The newest finished version of each GitHub project, if it's from the last ten days."""
     def newest(tool):
@@ -1074,6 +1102,7 @@ class Feeds:
     def __init__(self, path=None):
         self.path, self.busy = path, False
         self.news, self.ai, self.news_at, self.articles_at = [], [], 0, 0
+        self.ai_at, self.week = 0, []        # when the AI news last arrived, and all of it from the past week
         self.tools, self.releases = [], []
         self.today, self.today_on = [], None
         self.wanted, self.by_topic, self.topics_busy = [], {}, False
@@ -1085,7 +1114,8 @@ class Feeds:
             self.pool = {k: [tuple(i) if isinstance(i, list) else i for i in v]
                          for k, v in saved["pool"].items() if k in self.DAILY}
             self.got = dict(saved["got"])
-        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            self.week = [Story(*i[:7], titles=tuple(i[7])) for i in saved.get("week", [])]
+        except (OSError, TypeError, ValueError, KeyError, AttributeError, IndexError):
             pass
 
     def more(self, name):
@@ -1134,7 +1164,12 @@ class Feeds:
         def news():
             if time.time() - self.news_at > 1800:
                 self.news_at = time.time()
-                self.ai = get_ai() or self.ai
+                found = get_ai()
+                if found:
+                    self.ai, self.ai_at, self.week = found, time.time(), remember(self.week, found)
+                    changed.append("week")
+                else:
+                    self.news_at = 0         # offline, so try again next time
                 self.releases = get_releases(self.tools) if self.tools else []
 
         def articles():
@@ -1186,7 +1221,7 @@ class Feeds:
         if self.path:
             try:
                 with open(self.path + ".tmp", "w") as f:
-                    json.dump({"pool": self.pool, "got": self.got}, f)
+                    json.dump({"pool": self.pool, "got": self.got, "week": self.week}, f)
                 os.replace(self.path + ".tmp", self.path)
             except OSError as e:
                 print("couldn't save what I found:", e)

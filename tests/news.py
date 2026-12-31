@@ -22,7 +22,13 @@ def script():
     check("no brief before its time", a.badge.get_visible() and a.badge.tag is None)
     clock[0] = datetime(2026, 12, 26, 12)
     check("none at the weekend", not a.brief_due())
-    clock[0] = datetime(2026, 12, 29, 11)
+    a.cfg["brief"], clock[0] = 0, datetime(2026, 12, 29, 4, 59)
+    early = a.brief_due()
+    clock[0] = datetime(2026, 12, 29, 7)
+    check("at login means any time from 5", not early and a.brief_due())
+    a.feeds.ai_at -= 3 * 3600
+    check("but not with last night's news", not a.brief_due())
+    a.feeds.ai_at, a.cfg["brief"], clock[0] = B.time.time(), 11, datetime(2026, 12, 29, 11)
     a.paused_until = B.time.monotonic() + 60
     a.look_out()
     check("nothing while paused", a.badge.tag is None)

@@ -6,6 +6,7 @@ Call a pet over:     run it again while it's already running
 Try one thing:       python3 buddy.py --kind riddle
 """
 import argparse
+import ctypes
 import json
 import math
 import os
@@ -23,6 +24,8 @@ SAVED = os.path.join(HERE, "saved.json")       # things you starred
 HISTORY = os.path.join(HERE, "history.json")   # what you've already seen
 SOUNDS = os.path.join(HERE, "sounds")
 FOUND = os.path.join(HERE, "found.json")       # what was collected online
+LESSONS = os.path.join(HERE, "lessons.json")   # how far you are with your learning topics
+QUESTIONS = os.path.join(HERE, "questions.json")   # your own questions about them
 
 # Wayland doesn't let apps place their own windows, so run through XWayland.
 # Work in real pixels (GDK_SCALE=1) and scale ourselves, which keeps the art sharp.
@@ -47,6 +50,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 import content as C  # noqa: E402
+import lessons  # noqa: E402
 import office  # noqa: E402
 import pets as P  # noqa: E402
 import puzzles  # noqa: E402
@@ -58,6 +62,12 @@ FPS = 30
 WORK_KINDS = C.GROUPS["Read"][1] + C.GROUPS["Rest"][1]      # what pets bring during work hours
 WORK_GAP, WORK_ITEMS = 60, 2      # minutes between visits, and things per visit, at the most often
 NEXT, BYE = "next", "bye"
+EARLY = 5                  # the hour a new day starts, for a brief "at login"
+WEEK_DAY, WEEK_HOUR = 4, 15       # the week in AI comes on Fridays from 3 pm
+STREAKS = (3, 5, 7, 10, 14, 21, 30, 50, 75, 100, 150, 200, 250, 300, 365)    # days in a row worth a little party
+TOGETHER = 0.15            # how often a second pet comes along
+NAP_AFTER = 20             # seconds without a click until the cat dozes off
+FACTS = ("dyk", "science", "animal", "word", "today")      # what the owl likes best
 BALL = 40 * S
 GRAVITY = 1700 * S
 # Hearts needed to unlock each outfit
@@ -159,6 +169,8 @@ window {{ background: transparent; }}
 
 
 def group_class(kind):
+    if kind == "day":
+        return "g1"
     return next(f"g{i}" for i, (_, kinds) in enumerate(C.GROUPS.values()) if kind in kinds)
 
 
@@ -249,6 +261,22 @@ class Popup(Gtk.Window):
         self.set_resizable(False)
 
 
+def ignore_clicks(window):
+    """Let clicks fall through a window to whatever is under it, by giving it no clickable area."""
+    try:
+        x, ext = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXext.so.6")
+    except OSError:
+        return
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    ext.XShapeCombineRectangles.argtypes = [ctypes.c_void_p, ctypes.c_ulong, *[ctypes.c_int] * 3, ctypes.c_void_p, *[ctypes.c_int] * 3]
+    window.get_display().sync()              # the X server must know the window first
+    display = x.XOpenDisplay(None)
+    if display:
+        ext.XShapeCombineRectangles(display, window.get_window().get_xid(), 2, 0, 0, None, 0, 0, 0)     # 2: input, 0: replace
+        x.XCloseDisplay(display)
+
+
 class Sprite(Popup):
     """A window showing one picture, cropped where it passes the screen edges."""
 
@@ -324,6 +352,17 @@ class Progress:
         while self.breaks.get(day.isoformat()):
             n, day = n + 1, day - timedelta(days=1)
         return n
+
+
+def birthday(text):
+    """[month, day] from words like "14 March", or None."""
+    for form in ("%d %B", "%d %b", "%B %d", "%b %d"):
+        try:
+            d = datetime.strptime(" ".join(text.replace(".", " ").split()) + " 2000", form + " %Y")     # a leap year
+            return [d.month, d.day]
+        except ValueError:
+            pass
+    return None
 
 
 def some(n, word):
@@ -422,9 +461,13 @@ class Library(Gtk.Window):
             rows.pack_start(self.app.kind_chips(i, name, [k for k in kinds if k != "brief"]), False, False, 0)
 
     @staticmethod
-    def list_row(name, remove):
+    def list_row(name, remove, note=None):
         row = styled(Gtk.Box(spacing=8 * S), "row")
-        row.pack_start(make_label(name), True, True, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        words.pack_start(make_label(name), False, False, 0)
+        if note:
+            words.pack_start(make_label(note, "note"), False, False, 0)
+        row.pack_start(words, True, True, 0)
         row.pack_end(make_button("Remove", remove), False, False, 0)
         return row
 
@@ -485,8 +528,10 @@ class Library(Gtk.Window):
         learn = [t["name"] for t in self.app.cfg["learn"]]
         if learn:
             rows.pack_start(make_label("Learning", "title"), False, False, 0)
-            rows.pack_start(make_label("These come first in AI articles.", "note"), False, False, 0)
-            rows.pack_start(self.in_columns([self.list_row(n, lambda n=n: (self.app.stop_learning(n), self.open("topics")))
+            rows.pack_start(make_label("One short lesson a day, and a question about it the next day. They also come first in AI articles.",
+                                       "note", width=90), False, False, 0)
+            rows.pack_start(self.in_columns([self.list_row(n, lambda n=n: (self.app.stop_learning(n), self.open("topics")),
+                                                           self.app.lessons.note(n))
                                              for n in learn], 2), False, False, 0)
 
     def friends_page(self, box, rows):
@@ -515,6 +560,26 @@ class Library(Gtk.Window):
             buttons.append(b)
         rows.pack_start(self.in_columns(buttons, 4), False, False, 0)
         rows.pack_start(make_label("Earn hearts with pats, treats, games and breaks.", "note"), False, False, 0)
+        rows.pack_start(make_label("Your birthday", "title"), False, False, 0)
+        mine = app.cfg["birthday"]
+        if mine:
+            day = date(2000, *mine).strftime("%-d %B")
+            rows.pack_start(self.in_columns([self.list_row(day, lambda: self.set_birthday(None))], 2), False, False, 0)
+        else:
+            line = Gtk.Box(spacing=8 * S)
+            self.when = Gtk.Entry(placeholder_text="Like 14 March", max_length=20, width_chars=18)
+            self.when.connect("activate", lambda e: self.set_birthday(e.get_text()))
+            line.pack_start(self.when, False, False, 0)
+            line.pack_start(make_button("Save", lambda: self.set_birthday(self.when.get_text()), "main"), False, False, 0)
+            rows.pack_start(line, False, False, 0)
+
+    def set_birthday(self, text):
+        found = birthday(text) if text else None
+        if text and not found:
+            return                           # not a date, so leave it there to fix
+        self.app.cfg["birthday"] = found
+        self.app.save()
+        self.open("friends")
 
     def dress(self, outfit):
         self.app.cfg["outfit"] = outfit
@@ -555,7 +620,7 @@ class Bubble(Popup):
         box = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9 * S), "card", pet)
 
         top = Gtk.Box(spacing=8 * S)
-        top.pack_start(styled(Gtk.Label(label=C.KINDS[kind]), "chip", group), False, False, 0)
+        top.pack_start(styled(Gtk.Label(label=C.KINDS.get(kind, "Special day")), "chip", group), False, False, 0)
         top.pack_start(styled(Gtk.Label(label=P.PETS[pet]["name"]), "who"), False, False, 0)
         top.pack_end(make_button("×", lambda: self.on_event(BYE), "round"), False, False, 0)
         if save:
@@ -587,17 +652,25 @@ class Bubble(Popup):
             self.bar = styled(Gtk.Box(), "bar", group)
             track.pack_start(self.bar, False, False, 0)
             box.pack_start(track, False, False, 0)
-        for key, words, *look in picks:       # full-width answers
+        many = len(picks) > 6                 # two columns, so a long list still fits the screen
+        table = Gtk.Grid(column_spacing=9 * S, row_spacing=9 * S, column_homogeneous=True)
+        if many:
+            box.pack_start(table, False, False, 0)
+        for n, (key, words, *look) in enumerate(picks):       # full-width answers
             title, _, small = words.partition("\n")
             b = make_button(title, lambda k=key: self.on_event(k), "pick", *(look or [group]), left=True)
             if small:                         # a headline, with its source underneath
                 b.remove(b.get_child())
                 both = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-                both.pack_start(make_label(title, width=48), False, False, 0)
-                both.pack_start(make_label(small, "note", width=48), False, False, 0)
+                both.pack_start(make_label(title, width=40 if many else 48), False, False, 0)
+                both.pack_start(make_label(small, "note", width=40 if many else 48), False, False, 0)
                 b.add(both)
             b.set_sensitive(key is not None)
-            box.pack_start(b, False, False, 0)
+            if many:
+                half = (len(picks) + 1) // 2
+                table.attach(b, n // half, n % half, 1, 1)
+            else:
+                box.pack_start(b, False, False, 0)
         if buttons or more:
             row = Gtk.Box(spacing=8 * S)
             for key, words in buttons:
@@ -658,7 +731,7 @@ class Badge(Popup):
         self.area, self.pet, self.timer, self.hover = area, None, 0, False
         self.on_click, self.on_menu, self.on_close = on_click, on_menu, on_close
         self.pic = Gtk.Image()
-        self.tag = None                      # why it's there, if it has news: "brief" or "alert"
+        self.tag = None                      # why it's there, if it has news: one of TAGS
         self.words = styled(Gtk.Label(valign=Gtk.Align.CENTER, no_show_all=True), "tag")
         row = Gtk.Box()
         row.pack_start(self.words, False, False, 0)
@@ -693,7 +766,8 @@ class Badge(Popup):
 
     look = None
 
-    TAGS = {"brief": "Your AI brief", "alert": "Big AI news"}
+    TAGS = {"brief": "Your AI brief", "alert": "Big AI news", "week": "Your week in AI",
+            "newyear": "Happy New Year!", "birthday": "Happy birthday!"}
 
     def appear(self, pet, look=None, tag=None):
         self.pet, self.look, self.hover, self.tag = pet, look, False, tag
@@ -733,7 +807,7 @@ class Buddy(Gtk.Application):
         super().__init__(application_id="local.desktopbuddy.app")
         self.opts = opts
         self.cfg = {"minutes": 20, "off": [], "topics": [], "learn": [], "tools": [], "sound": False, "outfit": "season",
-                    "brief": 9, "alerts": True,
+                    "brief": 9, "alerts": True, "birthday": None,
                     "work": {"on": False, "from": 9, "to": 17}}
         try:
             with open(SETTINGS) as f:
@@ -748,6 +822,11 @@ class Buddy(Gtk.Application):
             self.cfg["sound"] = saved.get("sound") is True
             if saved.get("outfit") in {"none", *UNLOCKS}:
                 self.cfg["outfit"] = saved["outfit"]
+            try:
+                born = date(2000, *saved["birthday"])
+                self.cfg["birthday"] = [born.month, born.day]
+            except (KeyError, TypeError, ValueError):
+                pass
             work = saved.get("work") or {}
             begin, end = int(work.get("from", 9)), int(work.get("to", 17))
             if 0 <= begin < end <= 24:
@@ -762,6 +841,7 @@ class Buddy(Gtk.Application):
         except (OSError, ValueError, TypeError, KeyError):
             pass
         self.feeds, self.bag = C.Feeds(FOUND), C.Bag(HISTORY)
+        self.lessons = lessons.Lessons(LESSONS, QUESTIONS)
         self.feeds.wanted = self.cfg["topics"]
         self.feeds.learning = C.Learning(self.cfg["learn"])
         self.feeds.tools = self.cfg["tools"]
@@ -786,6 +866,9 @@ class Buddy(Gtk.Application):
         self.body = Sprite(self.area)
         self.extra = Sprite(self.area)       # the ball, or a heart
         self.hoop = Sprite(self.area)
+        self.second = Sprite(self.area)      # a pet that came along
+        self.sky = Sprite(self.area)         # confetti, which lets clicks through
+        self.sky.connect_after("map", ignore_clicks)          # GTK resets this while a window opens
         self.bubble = Bubble(self.area, self.send)
         self.bubble.is_saved, self.bubble.toggle_saved = self.is_saved, self.toggle_saved
         self.library = Library(self)
@@ -798,9 +881,10 @@ class Buddy(Gtk.Application):
         action = Gio.SimpleAction.new("start", GLib.VariantType.new("s"))
         action.connect("activate", lambda _a, kind: self.play(kind.get_string()) if kind.get_string() in C.KINDS else None)
         self.add_action(action)
-        for w in (self.body, self.extra, self.bubble):
+        for w in (self.body, self.second, self.extra, self.bubble):
             w.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.body.connect("button-press-event", self.on_click)
+        self.second.connect("button-press-event", self.on_click)
         self.extra.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.BUTTON1_MOTION_MASK)
         self.extra.connect("button-press-event", self.on_ball_grab)
         self.extra.connect("motion-notify-event", self.on_ball_drag)
@@ -813,9 +897,17 @@ class Buddy(Gtk.Application):
             self.alerts = Gio.Settings.new("org.gnome.desktop.notifications")
             self.alerts.connect("changed::show-banners", lambda *_: self.on_quiet_change())
             self.alerts.get_boolean("show-banners")      # needed before changes are reported
-        self.feeds.refresh()
-        GLib.timeout_add_seconds(600, lambda: self.feeds.refresh() or True)
-        GLib.timeout_add_seconds(30, lambda: self.look_out() or True)
+        self.refresh()
+        GLib.timeout_add_seconds(30, lambda: (self.refresh(), self.look_out()) and True)
+
+    refreshed = 0
+
+    def refresh(self):
+        """Look for new things every ten minutes, or sooner after being offline or asleep."""
+        fresh = time.time() - self.feeds.ai_at < 3600
+        if time.time() - self.refreshed > (600 if fresh else 90):
+            self.refreshed = time.time()
+            self.feeds.refresh()
 
     @staticmethod
     def screen_layout():
@@ -904,10 +996,26 @@ class Buddy(Gtk.Application):
     paused_until = 0
 
     def brief_due(self):
-        """Is it a weekday, late enough, and has today's brief not been given yet?"""
+        """Is it a weekday, late enough, and has today's brief not been given yet? Hour 0 means at login."""
         now = self.now()
-        return ("brief" not in self.cfg["off"] and now.weekday() < 5 and now.hour >= self.cfg["brief"] and bool(self.feeds.ai)
+        return ("brief" not in self.cfg["off"] and now.weekday() < 5 and now.hour >= (self.cfg["brief"] or EARLY)
+                and bool(self.feeds.ai) and time.time() - self.feeds.ai_at < 2 * 3600       # not last night's news
                 and not self.bag.seen("brief", now.date().isoformat()))
+
+    def week_due(self):
+        """Is it Friday afternoon, with this week's stories not shown yet?"""
+        now = self.now()
+        return ("week" not in self.cfg["off"] and now.weekday() == WEEK_DAY and now.hour >= WEEK_HOUR
+                and len(self.feeds.week) >= 5 and not self.bag.seen("week", now.date().isoformat()))
+
+    def special(self):
+        """Today's greeting, if there's one you haven't had, as (tag, what to remember)."""
+        today = self.now().date()
+        for tag, on in (("birthday", self.cfg["birthday"] == [today.month, today.day]),
+                        ("newyear", today.month == 1 and today.day <= 7)):       # the first time you're back
+            if on and not self.bag.seen("days", f"{tag} {today.year}"):
+                return tag, f"{tag} {today.year}"
+        return None
 
     def fresh_ai(self):
         """AI stories you haven't been shown under any headline, best first."""
@@ -928,10 +1036,12 @@ class Buddy(Gtk.Application):
         self.bag.note("alerts", f"{day} {2 if self.bag.seen('alerts', f'{day} 1') else 1}")
 
     def news_tag(self):
-        return "brief" if self.brief_due() else "alert" if self.big_news() else None
+        day = self.special()
+        return (day[0] if day else "brief" if self.brief_due() else "week" if self.week_due()
+                else "alert" if self.big_news() else None)
 
     def look_out(self):
-        """Every half minute: is there a brief or big news to show in the corner?"""
+        """Every half minute: is there a greeting or news to show in the corner?"""
         if self.script or self.library.get_visible() or self.quiet() or time.monotonic() < self.paused_until:
             return
         tag = self.news_tag()
@@ -943,6 +1053,10 @@ class Buddy(Gtk.Application):
         """The corner face was closed: try again at the next visit time, without the same news."""
         if self.badge.tag == "brief":
             self.bag.note("brief", self.now().date().isoformat())
+        elif self.badge.tag == "week":
+            self.bag.note("week", self.now().date().isoformat())
+        elif self.badge.tag in ("newyear", "birthday") and (day := self.special()):
+            self.bag.note("days", day[1])
         elif self.badge.tag == "alert" and (story := self.big_news()):
             self.told(story)
             self.alerted()
@@ -956,7 +1070,7 @@ class Buddy(Gtk.Application):
                 self.timer = 0
             called = self.badge.pet
             if self.badge.tag and not self.opts.kind:
-                self.opts.kind = self.badge.tag
+                self.opts.kind = "day" if self.badge.tag in ("newyear", "birthday") else self.badge.tag
             self.badge.vanish()
             self.event = None
             self.script = self.visit(called)
@@ -979,9 +1093,7 @@ class Buddy(Gtk.Application):
         if self.jump:
             self.jump = False
             self.script.close()              # lets a game tidy up after itself
-            self.bubble.hide()
-            self.extra.clear()
-            self.hoop.clear()
+            self.clear()
             self.event = self.flash = None
             self.script = self.visit(self.pet, stay=True)
         try:
@@ -994,13 +1106,19 @@ class Buddy(Gtk.Application):
             import traceback
             traceback.print_exc()
         self.body.clear()
-        self.extra.clear()
-        self.hoop.clear()
-        self.bubble.hide()
+        self.clear()
+        self.party = None
         self.frames.clear()                  # give the memory back between visits
         self.script = None
         self.schedule(self.gap())
         return False                         # nothing runs until the next visit
+
+    def clear(self):
+        """Put away everything but the pet."""
+        for w in (self.extra, self.hoop, self.second, self.sky):
+            w.clear()
+        self.bubble.hide()
+        self.pal = None
 
     now = staticmethod(datetime.now)
 
@@ -1042,6 +1160,8 @@ class Buddy(Gtk.Application):
 
     def outfit(self):
         """What pets are wearing now, or None."""
+        if self.party:
+            return "party"
         pick = self.cfg["outfit"]
         if pick == "season":
             return P.season(date.today().month, date.today().day)
@@ -1054,9 +1174,19 @@ class Buddy(Gtk.Application):
             self.flash = f"New outfit unlocked: {new.lower()}! Find it under Friends in settings."
         elif breaks:
             days = self.progress.streak()
+            if days in STREAKS and self.progress.today() == breaks:
+                self.flash = f"{days} days in a row with a break. That calls for confetti!"
+                self.celebrate()
+                return
             self.flash = f"{some(self.progress.today(), 'break')} today" + (f" · {days}-day streak" if days > 1 else "")
         elif solved:
             self.flash = f"{some(self.progress.solved, 'puzzle')} solved so far"
+
+    party = None             # when a little party began, or None
+
+    def celebrate(self):
+        self.party = time.monotonic()
+        self.frames.clear()                  # everyone puts on a party hat
 
     def sound(self):
         if self.cfg["sound"]:
@@ -1185,16 +1315,16 @@ class Buddy(Gtk.Application):
         return b
 
     @staticmethod
-    def hour(get, move):
-        """An hour with − and + beside it."""
+    def hour(get, move, none=None):
+        """An hour with − and + beside it. If none is given, that's what 0 is called."""
         def show():
             h = get()
-            label.set_text(f"{h % 12 or 12} {'am' if h % 24 < 12 else 'pm'}")
+            label.set_text(none if none and not h else f"{h % 12 or 12} {'am' if h % 24 < 12 else 'pm'}")
 
         def step(by):
             move(by)
             show()
-        label, box = Gtk.Label(width_chars=5), styled(Gtk.Box(), "stepper")
+        label, box = Gtk.Label(width_chars=7 if none else 5), styled(Gtk.Box(), "stepper")
         for w in (make_button("−", lambda: step(-1), "round"), label, make_button("+", lambda: step(1), "round")):
             box.pack_start(w, False, False, 0)
         show()
@@ -1234,7 +1364,8 @@ class Buddy(Gtk.Application):
             self.save()
 
         def move_brief(by):
-            cfg["brief"] = min(max(cfg["brief"] + by, 0), 23)
+            new = min(max(cfg["brief"], EARLY - 1) + by, 23)
+            cfg["brief"] = new if new >= EARLY else 0            # before the earliest hour comes "at login"
             self.save()
 
         def flip(name):
@@ -1259,7 +1390,7 @@ class Buddy(Gtk.Application):
             self.setting("Work mode", "Weekdays: fewer visits, no games",
                          self.hour(lambda: work["from"], lambda by: move_work("from", by)), Gtk.Label(label="to"),
                          self.hour(lambda: work["to"], lambda by: move_work("to", by)), self.work_switch),
-            self.setting("AI brief", "The day's top stories, on weekdays", self.hour(lambda: cfg["brief"], move_brief), self.brief_switch),
+            self.setting("AI brief", "The day's top stories, on weekdays", self.hour(lambda: cfg["brief"], move_brief, "At login"), self.brief_switch),
             self.setting("Big news alerts", "Major AI news, twice a day at most", self.alert_switch),
             self.setting("Sounds", "A little hello from each pet", self.sound_switch))
 
@@ -1275,7 +1406,7 @@ class Buddy(Gtk.Application):
         def toggle(kind):
             if kind in off:
                 off.remove(kind)
-            elif any(k not in off for k in C.KINDS if k not in (kind, "brief")):      # always leave one on
+            elif any(k not in off for k in C.KINDS if k not in (kind, *C.TIMED)):      # always leave one on
                 off.append(kind)
             show()
             self.save()
@@ -1314,28 +1445,55 @@ class Buddy(Gtk.Application):
     started = False
 
     # ---- drawing -----------------------------------------------------------
-    def picture(self, pose, flip=False, scale=1.0):
+    def picture(self, pose, flip=False, scale=1.0, pet=None):
         """The pet's current frame. Each movement is a loop, drawn once and then replayed."""
         loop, fps = P.LOOP[pose], {"walk": 30, "happy": 15}.get(pose, 10)
         count = round(loop * fps)
         n = int(time.monotonic() / loop % 1 * count)
         look = self.look(pose == "walk" and self.lid is not None) if self.smart else None
+        if look and pose == "nap":
+            look = look._replace(tie=None)
+        pet = pet or self.pet
         if scale != 1.0 or pose in ("blink", "yawn"):        # rare, so not worth keeping
-            return to_pixbuf(P.render(self.pet, round(SIZE * scale), pose, n * loop / count, self.outfit(), look))
-        k = (self.pet, pose, flip, n, look)
+            return to_pixbuf(P.render(pet, round(SIZE * scale), pose, n * loop / count, self.outfit(), look))
+        k = (pet, pose, flip, n, look)
         if k not in self.frames:
-            pic = to_pixbuf(P.render(self.pet, round(SIZE), pose, n * loop / count, self.outfit(), look))
+            pic = to_pixbuf(P.render(pet, round(SIZE), pose, n * loop / count, self.outfit(), look))
             self.frames[k] = pic.flip(True) if flip else pic
         return self.frames[k]
 
     def draw(self, pose="sit", flip=False, scale=1.0, up=0):
         pic = self.picture(pose, flip, scale)
-        if self.smart and self.lid is not None:
+        if self.smart and self.lid is not None and pose != "nap":
             if pose == "walk":
                 self.lid = 0                 # it's in the bag
             else:
                 pic, up = self.at_desk(pic, round(FOOT * scale), round(up)), 0
         self.body.paint(pic, self.x - pic.get_width() / 2, self.floor - pic.get_height() + FOOT * scale - up)
+        if self.pal:
+            self.draw_pal(pose, flip, up)
+        self.draw_confetti()
+
+    pal = None               # a second pet that came along
+
+    def draw_pal(self, pose, flip, up):
+        """The other pet, a step to the right. It blinks in its own time."""
+        if pose not in ("walk", "happy"):
+            pose = "blink" if (time.monotonic() + 1.6) % 4.3 < 0.15 else "sit"
+        pic = self.picture(pose, flip, pet=self.pal)
+        self.second.paint(pic, self.x + SIZE * 0.85 - pic.get_width() / 2, self.floor - pic.get_height() + FOOT - up)
+
+    def draw_confetti(self):
+        age = time.monotonic() - self.party if self.party else 99
+        if age > 3 * P.CONFETTI:
+            if self.sky.get_visible():
+                self.sky.clear()
+            return
+        w, h, count = SIZE * 3, SIZE, round(P.CONFETTI * 15)
+        n = int(age * 15) % count
+        if ("confetti", n) not in self.frames:
+            self.frames["confetti", n] = to_pixbuf(P.confetti(w, h, n / 15))
+        self.sky.paint(self.frames["confetti", n], self.x - w / 2, self.floor - h)
 
     # ---- work clothes ------------------------------------------------------
     smart = False                            # dressed for work?
@@ -1344,7 +1502,7 @@ class Buddy(Gtk.Application):
 
     def dress(self, kind):
         """Get ready for an activity: work clothes, and the laptop open, shut or put away."""
-        self.smart = self.working()
+        self.smart = self.working() and kind != "day"
         self.lid_goal = 0 if kind in C.GROUPS["Rest"][1] else 1
         if kind in C.GROUPS["Play"][1]:
             self.lid = None
@@ -1393,10 +1551,14 @@ class Buddy(Gtk.Application):
         if self.frame % (2 if happy else 3) == 0 or not self.body.get_visible():
             t = time.monotonic() % 3.7
             sleepy = self.smart and time.monotonic() % 25 < 1.6 and self.tired()
-            self.draw("happy" if happy else "yawn" if sleepy else "blink" if t < 0.15 else "sit")
+            nap = self.pet == "cat" and self.bubble.get_visible() and time.monotonic() - self.said > NAP_AFTER
+            self.draw("happy" if happy else "nap" if nap else "yawn" if sleepy else "blink" if t < 0.15 else "sit")
+
+    said = 0                 # when the last bubble opened
 
     def say(self, kind, text, scale=1.0, **kw):
         self.event = None
+        self.said = math.inf if kw.get("bar") else time.monotonic()        # no naps during a countdown
         if self.flash and not kw.get("bar"):
             kw["note"], self.flash = self.flash, None
         self.bubble.last = self.last
@@ -1456,13 +1618,15 @@ class Buddy(Gtk.Application):
         if self.opts.pet and self.pet is None:
             self.pet = self.opts.pet
         else:
-            self.pet = self.bag.pick("pet", [p for p in P.PETS if p != self.pet])
+            self.pet = self.bag.pick("pet", [p for p in P.PETS if p not in (self.pet, self.pal)])
 
     def new_kind(self):
         if self.opts.kind:
             kind, self.opts.kind = self.opts.kind, None
             return kind
-        on = [k for k in C.KINDS if k != "brief" and k not in self.cfg["off"] and (k in WORK_KINDS or not self.working())]
+        if self.lesson_due():
+            return "learn"
+        on = [k for k in C.KINDS if k not in C.TIMED and not (self.pal and k in C.GROUPS["Play"][1]) and k not in self.cfg["off"] and (k in WORK_KINDS or not self.working())]
         # AI news, AI articles and the person's own topics come up more often than the rest.
         loved = [k for k in ("ai", "news", "topics") if k in on and getattr(self.feeds, k) and k != self.last_kind]
         if loved and random.random() < 0.2 + 0.1 * len(loved):
@@ -1472,6 +1636,10 @@ class Buddy(Gtk.Application):
                  and not (k in ("ai", "topics") and not getattr(self.feeds, k))
                  and not (k == "today" and not self.feeds.today)
                  and not (k == "dyk" and not self.feeds.more("dyk"))]
+        wise = [k for k in FACTS if k in ready and k != self.last_kind]
+        if self.pet == "owl" and wise and random.random() < 0.6:
+            self.last_kind = random.choice(wise)
+            return self.last_kind
         self.last_kind = self.bag.pick("kind", ready or ["animal"])
         return self.last_kind
 
@@ -1487,10 +1655,18 @@ class Buddy(Gtk.Application):
             self.new_pet()
         self.dress(self.opts.kind)
         corner = ax + aw + SIZE / 2          # come and go by the corner where the face waits
+        play = self.opts.kind in C.GROUPS["Play"][1]
         if not stay:
             self.x = corner
+            if self.opts.kind == "day" or not play and not self.smart and random.random() < TOGETHER:
+                self.pal = random.choice([p for p in P.PETS if p != self.pet])
+                self.flash = f"{P.PETS[self.pal]['name']} came along too!"
         if not stay or not ax + aw * 0.15 < self.x < ax + aw * 0.85:
-            yield from self.walk(ax + aw * random.uniform(0.3, 0.7), 300 if stay else 150)
+            spot = ax + aw * random.uniform(0.3, 0.7)
+            if self.pet == "dog" and not (stay or play or self.smart or self.pal):
+                yield from self.fetch_in(spot)
+            else:
+                yield from self.walk(spot, 300 if stay else 150)
         self.sound()
         items = 0
         while True:
@@ -1498,6 +1674,9 @@ class Buddy(Gtk.Application):
             self.last = self.working() and items >= WORK_ITEMS
             kind = self.new_kind()
             self.dress(kind)
+            if self.pal and kind in C.GROUPS["Play"][1]:
+                self.pal = None              # games need the room
+                self.second.clear()
             result = yield from getattr(self, "do_" + kind)(kind)
             self.bubble.hide()
             self.extra.clear()
@@ -1517,16 +1696,55 @@ class Buddy(Gtk.Application):
             self.paused_until = time.monotonic() + 3600
             GLib.idle_add(lambda: self.schedule(60) and False)
 
+    def fetch_in(self, spot):
+        """The dog's way in: a ball rolls past, and it runs after it and brings it back."""
+        far, ball, began = spot - 170 * S, self.x - SIZE * 0.6, time.monotonic()
+        start = ball
+        while ball > far + 1 or self.x > far + SIZE * 0.4:
+            t = min(1, (time.monotonic() - began) / 1.8)
+            ball = start + (far - start) * (1 - (1 - t) ** 2)
+            bounce = abs(math.cos(t * 9)) * (1 - t) * 60 * S
+            self.draw_ball(ball, self.floor - bounce, ball / (BALL / 2))
+            if self.x > far + SIZE * 0.4:
+                self.x = max(far + SIZE * 0.4, self.x - 430 * S / FPS)
+                self.draw("walk", flip=True)
+            else:
+                self.idle(True)
+            yield
+        for _ in self.walk(spot, 260):
+            self.draw_ball(self.x + SIZE * 0.4, self.floor - abs(math.sin(time.monotonic() * 9)) * SIZE * 0.2, time.monotonic() * 4)
+            yield
+        self.draw_ball(spot + SIZE * 0.62, self.floor)
+        self.flash = self.flash or "Look, I brought my ball!"
+
+    # ---- special days ------------------------------------------------------
+    def do_day(self, kind):
+        day = self.special()
+        if not day:                          # the day ended while the pet was waiting
+            return (yield from self.do_animal("animal"))
+        self.bag.note("days", day[1])
+        self.celebrate()
+        yield from self.hop(3)
+        if day[0] == "birthday":
+            head, text = "Happy birthday!", "Today is all about you. We hope there's cake."
+        else:
+            head = f"Happy {self.now().year}!"
+            text = "We hope your new year is full of good things, and a few more breaks."
+        return (yield from self.read(kind, text, head=head, happy=True))
+
     # ---- things to read ----------------------------------------------------
-    def link(self, kind, item, head=None):
+    def link(self, kind, item, head=None, setup=None, opened=None):
         text, url, *by = item
         site = urlparse(url).netloc.removeprefix("www.") if url else None
         if kind == "today":
             head, text = text.split(": ", 1)
         save = dict(kind=kind, title=f"{head}: {text}" if head else text, url=url)
         while True:
-            ev = yield from self.ask(kind, text, [("open", "Read it")] if url else [], head=head, note=by[0] if by else site, save=save)
+            ev = yield from self.ask(kind, text, [("open", "Read it")] if url else [], head=head, note=by[0] if by else site, save=save,
+                                     setup=setup)
             if ev in ("open", "bubble") and url:
+                if opened:
+                    opened()
                 open_link(url)
                 return BYE
             if ev != "bubble":
@@ -1601,19 +1819,83 @@ class Buddy(Gtk.Application):
         self.bag.note("tools", *(t.title for t in tools))
         since = "since Friday" if window == 3 else "since yesterday"
         lately = any(s.age() > window for s in stories)
-        self.say(kind, None, head="Top stories " + ("from the last few days" if lately else since),
-                 picks=[(i, f"{s.title}\n{s.note()}") for i, s in enumerate(stories + tools)])
+        return (yield from self.headlines(kind, "Top stories " + ("from the last few days" if lately else since), stories + tools))
+
+    def do_week(self, kind):
+        """The week's biggest AI stories, also those you've seen before."""
+        stories = C.top_of_week(self.feeds.week)
+        if not stories:
+            return (yield from self.read(kind, "I couldn't fetch the AI news. Maybe we're offline?"))
+        if self.week_due():
+            self.bag.note("week", self.now().date().isoformat())
+        self.told(*stories)
+        return (yield from self.headlines(kind, "The biggest AI stories this week", stories))
+
+    def headlines(self, kind, head, stories):
+        """A list of stories that stays open while you read them."""
+        self.say(kind, None, head=head, picks=[(i, f"{s.title}\n{s.note()}") for i, s in enumerate(stories)])
         end = time.monotonic() + 300
         while time.monotonic() < end:
             ev, self.event = self.event, None
             if isinstance(ev, int):
-                open_link((stories + tools)[ev].link)
+                open_link(stories[ev].link)
                 end = time.monotonic() + 300
             elif ev and ev != "bubble":
                 return NEXT if ev == "pet" else ev
             self.idle()
             yield
         return "timeout"
+
+    # ---- the learning path -------------------------------------------------
+    def lesson_articles(self):
+        """Unread articles for each learning topic, as {topic: [edited sites first, then Medium pages]}."""
+        out = {}
+        for i in self.feeds.news:
+            name = i[-1].split(" · ")[0]
+            if name in self.feeds.learning.names and not self.bag.seen("news", i):
+                out.setdefault(name, ([], []))[i[-1].endswith(C.MEDIUM)].append(i)
+        return out
+
+    def lesson_due(self):
+        """Is there a lesson or a question to give today?"""
+        if "learn" in self.cfg["off"] or not self.feeds.learning.names:
+            return False
+        day = self.now().date().isoformat()
+        return bool(self.lessons.question_due(day)) or self.lessons.shown != day and bool(self.lesson_articles())
+
+    def do_learn(self, kind):
+        """Yesterday's question first, then today's article. After that, extra questions if you ask for more."""
+        path, day, names = self.lessons, self.now().date().isoformat(), self.feeds.learning.names
+        if not names:
+            return (yield from self.read(kind, "Add learning topics to settings.json, and I'll bring you a short lesson every day."))
+        due, articles = path.question_due(day), self.lesson_articles()
+        new = path.shown != day and articles
+        topic = due or (None if new else path.practice(names))
+        if topic:
+            def answered(won):
+                path.asked = day
+                path.answered(topic, won, due)
+            q, right, wrong, why = self.bag.pick("learn " + topic, path.questions[topic])
+            options = random.sample([right, *wrong], len(wrong) + 1)
+            ev = yield from self.quiz(kind, q, options, options.index(right), why or None, about=topic, answered=answered,
+                                      then=[("lesson", "Today's lesson")] if new else [])
+            if ev != "timeout" and path.asked != day:
+                path.asked = day             # skipped, so don't ask again today
+                path.save()
+            if ev != "lesson":
+                return ev
+            self.bubble.hide()
+            yield from self.hop(1)
+        if not new:
+            return (yield from self.read(kind, "That was today's lesson. See you tomorrow!" if path.shown == day
+                                         else "I couldn't find a new article on your topics just now."))
+        topic = path.next_topic([n for n in names if n in articles])
+        article = self.bag.pick("news", *articles[topic])
+        ev = yield from self.link(kind, article, setup=f"Today's lesson: {topic}", opened=lambda: path.read(topic, day))
+        if ev != "timeout":
+            path.shown = day
+            path.save()
+        return ev
 
     def do_today(self, kind):
         if not self.feeds.today:
@@ -1695,20 +1977,22 @@ class Buddy(Gtk.Application):
     def do_trivia(self, kind):
         return (yield from self.quiz(kind, *self.bag.pick(kind, self.feeds.more("trivia"), C.TRIVIA)))
 
-    def quiz(self, kind, q, options, right, why=None, look=None):
+    def quiz(self, kind, q, options, right, why=None, look=None, about=None, then=(), answered=None):
         """Ask a question with a few answers to pick from, then show which was right, and why."""
-        ev = yield from self.read(kind, q, picks=[(f"opt{i}", o) for i, o in enumerate(options)], text_class=look)
+        ev = yield from self.read(kind, q, picks=[(f"opt{i}", o) for i, o in enumerate(options)], text_class=look, setup=about)
         if ev in (NEXT, BYE, "timeout"):
             return ev
         self.bubble.hide()
         won = ev == f"opt{right}"
+        if answered:
+            answered(won)
         if won:
             self.earn(solved=1, hearts=1)
             yield from self.hop(2)
         marked = [(None, f"✓  {o}" if i == right else o,
                    "right" if i == right else "wrong" if ev == f"opt{i}" else "plain")
                   for i, o in enumerate(options)]
-        return (yield from self.read(kind, why or q, head="Yes, you got it!" if won else "So close!", setup=q if why else None,
+        return (yield from self.read(kind, why or q, then, head="Yes, you got it!" if won else "So close!", setup=q if why else None,
                                      picks=marked, happy=won))
 
     def do_rather(self, kind):

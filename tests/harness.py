@@ -14,8 +14,9 @@ import buddy as B  # noqa: E402
 from gi.repository import Gdk, GLib  # noqa: E402
 
 FOLDER = tempfile.mkdtemp(prefix="buddy-test-")
-for _name in ("SETTINGS", "HISTORY", "SAVED", "PROGRESS", "FOUND", "SOUNDS"):
+for _name in ("SETTINGS", "HISTORY", "SAVED", "PROGRESS", "FOUND", "SOUNDS", "LESSONS", "QUESTIONS"):
     setattr(B, _name, os.path.join(FOLDER, _name.lower()))
+B.TOGETHER = 0                               # no second pet, except in the test about it
 B.open_link = lambda url: opened.append(url)
 opened, problems = [], []
 
@@ -27,6 +28,7 @@ class Feeds(B.C.Feeds):
         story = [(f"Pretend story {i}", f"https://example.com/{i}") for i in range(5)]
         self.news = story
         self.ai = [B.C.Story(t, u, "Example", time.time() - 3600) for t, u in story]
+        self.ai_at, self.week = time.time(), list(self.ai)
         self.today = [("1969: People landed on the Moon", "https://example.com/moon")]
         self.pool = {"dyk": ["Something surprising is true."], "science": story, "votes": [("Fly", "Swim", 60)]}
 
