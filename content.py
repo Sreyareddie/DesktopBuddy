@@ -998,6 +998,22 @@ def wiki(search, limit=20):
     return out
 
 
+# What best friends bring, in this order
+GIFTS = {
+    "dog": (("🎾", "a tennis ball"), ("🦴", "my second-best bone"), ("🧦", "a sock I found")),
+    "cat": (("🧶", "a ball of yarn"), ("🪶", "a feather"), ("📦", "a really good box")),
+    "bunny": (("🥕", "a carrot"), ("🍀", "a lucky clover"), ("🌷", "a tulip")),
+    "fox": (("🍁", "a maple leaf"), ("🫐", "some berries"), ("🍂", "an autumn leaf")),
+    "penguin": (("❄️", "a snowflake"), ("🐟", "a fish"), ("🪨", "my nicest pebble")),
+    "frog": (("🪷", "a water lily"), ("🍄", "a mushroom"), ("🌧️", "a bit of rain")),
+    "panda": (("🎋", "some bamboo"), ("🍡", "a sweet dumpling"), ("🌸", "a blossom")),
+    "redpanda": (("🍎", "an apple"), ("🌰", "a chestnut"), ("🍵", "a cup of tea")),
+    "hamster": (("🌻", "a sunflower"), ("🥜", "a peanut"), ("🧀", "a bit of cheese")),
+    "owl": (("📖", "a good book"), ("🌙", "a piece of the night"), ("🖋️", "a pen")),
+    "turtle": (("🐚", "a shell"), ("🥬", "some lettuce"), ("⭐", "a star")),
+    "monkey": (("🍌", "a banana"), ("🥥", "a coconut"), ("🍠", "a washed sweet potato")),
+}
+
 SPECIES = {
     "dog": 'hastemplate:"Infobox dog breed"',
     "cat": 'hastemplate:"Infobox cat breed"',

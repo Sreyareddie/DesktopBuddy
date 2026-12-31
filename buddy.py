@@ -65,6 +65,11 @@ NEXT, BYE = "next", "bye"
 EARLY = 5                  # the hour a new day starts, for a brief "at login"
 WEEK_DAY, WEEK_HOUR = 4, 15       # the week in AI comes on Fridays from 3 pm
 STREAKS = (3, 5, 7, 10, 14, 21, 30, 50, 75, 100, 150, 200, 250, 300, 365)    # days in a row worth a little party
+LEVELS = ((5, "Friend"), (15, "Good friend"), (30, "Best friend"))      # hearts with one pet
+DAILY_HEARTS = 5           # how much a friendship can grow in a day
+GIFT = 0.25                # how often a best friend brings a gift
+TRICKS = {**dict.fromkeys(("dog", "cat", "fox", "frog", "monkey"), "flip"), **dict.fromkeys(("bunny", "penguin", "redpanda", "owl"), "spin"),
+          **dict.fromkeys(("panda", "hamster", "turtle"), "roll")}
 TOGETHER = 0.15            # how often a second pet comes along
 NAP_AFTER = 20             # seconds without a click until the cat dozes off
 FACTS = ("dyk", "science", "animal", "word", "today")      # what the owl likes best
@@ -139,6 +144,10 @@ window {{ background: transparent; }}
 .library button.tab {{ padding: {10*S}px {8*S}px; }}
 .library button.tab.on, .library button.main {{ background: {INK}; }}
 .library button.tab.on label, .library button.main label {{ color: #FFFFFF; }}
+.library button.friend {{ background: #FAF8FC; padding: {5*S}px {8*S}px; }}
+.library button.friend:hover {{ background: #EFE9F4; }}
+.library button.friend label.note {{ font-weight: normal; font-size: {12*S}px; }}
+.library label.gifts {{ font-size: {26*S}px; }}
 .library button:focus {{ box-shadow: 0 0 0 {2*S}px #8FB3EA; }}
 .library label.chip {{ color: #FFFFFF; font-size: {12*S}px; font-weight: bold; border-radius: {11*S}px; padding: {3*S}px {10*S}px; }}
 .library button:disabled {{ background: #FAF8FC; }}
@@ -168,8 +177,11 @@ window {{ background: transparent; }}
     return css
 
 
+SPECIAL = {"day": "Special day", "gift": "A gift"}      # bubbles that aren't activities
+
+
 def group_class(kind):
-    if kind == "day":
+    if kind in SPECIAL:
         return "g1"
     return next(f"g{i}" for i, (_, kinds) in enumerate(C.GROUPS.values()) if kind in kinds)
 
@@ -318,39 +330,78 @@ class Sprite(Popup):
 
 
 class Progress:
-    """Hearts earned together, breaks taken and puzzles solved."""
+    """Hearts earned together, friendships with each pet, breaks taken and puzzles solved."""
 
     def __init__(self, path):
         self.path, self.hearts, self.solved, self.breaks = path, 0, 0, {}
+        self.friends, self.grown, self.gifts, self.gift_day = {}, ("", {}), {}, ""       # grown: a day, and hearts by pet that day
         try:
             with open(path) as f:
                 d = json.load(f)
             self.hearts, self.solved = int(d["hearts"]), int(d["solved"])
             self.breaks = {str(k): int(v) for k, v in d["breaks"].items()}
+            self.friends = {k: int(v) for k, v in d.get("friends", {}).items() if k in P.PETS}
+            self.gifts = {k: int(v) for k, v in d.get("gifts", {}).items() if k in P.PETS}
+            self.gift_day = str(d.get("gift_day", ""))
+            day, grown = d.get("grown", ("", {}))
+            self.grown = str(day), {str(k): int(v) for k, v in grown.items()}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             pass
 
-    def add(self, hearts=0, solved=0, breaks=0):
+    def add(self, hearts=0, solved=0, breaks=0, pet=None):
         """Add to the totals. Returns the name of an outfit if this unlocked one."""
+        if pet and hearts:
+            day = date.today().isoformat()
+            if self.grown[0] != day:
+                self.grown = day, {}
+            more = min(hearts, DAILY_HEARTS - self.grown[1].get(pet, 0))
+            if more > 0:
+                self.grown[1][pet] = self.grown[1].get(pet, 0) + more
+                self.friends[pet] = self.friends.get(pet, 0) + more
         before = self.hearts
         self.hearts += hearts
         self.solved += solved
         if breaks:
             day = date.today().isoformat()
             self.breaks[day] = self.breaks.get(day, 0) + breaks
-        Buddy.write(self.path, dict(hearts=self.hearts, solved=self.solved, breaks=self.breaks))
+        self.save()
         return next((P.OUTFITS[k] for k, need in UNLOCKS.items() if before < need <= self.hearts), None)
+
+    def save(self):
+        Buddy.write(self.path, dict(hearts=self.hearts, solved=self.solved, breaks=self.breaks, friends=self.friends,
+                                    grown=self.grown, gifts=self.gifts, gift_day=self.gift_day))
+
+    def level(self, pet):
+        """How close you are, from 0 to 3."""
+        return sum(self.friends.get(pet, 0) >= need for need, _ in LEVELS)
+
+    def friendship(self, pet):
+        """One line on it, like "Friend · 7 of 15 ♥"."""
+        n, level = self.friends.get(pet, 0), self.level(pet)
+        name = LEVELS[level - 1][1] + " · " if level else ""
+        return name + (f"{n} of {LEVELS[level][0]} ♥" if level < len(LEVELS) else f"{n} ♥")
+
+    def next_gift(self, pet):
+        """What this pet could bring today, if anything."""
+        n = self.gifts.get(pet, 0)
+        if self.level(pet) < len(LEVELS) or n >= len(C.GIFTS[pet]) or self.gift_day == date.today().isoformat():
+            return None
+        return C.GIFTS[pet][n]
+
+    def take_gift(self, pet):
+        self.gifts[pet], self.gift_day = self.gifts.get(pet, 0) + 1, date.today().isoformat()
+        self.save()
 
     def today(self):
         return self.breaks.get(date.today().isoformat(), 0)
 
     def streak(self):
-        """Days in a row with a break. Today only counts once you've taken one."""
+        """Days in a row with a break. Today only counts once you've taken one, and a weekend off doesn't end it."""
         day, n = date.today(), 0
         if not self.breaks.get(day.isoformat()):
             day -= timedelta(days=1)
-        while self.breaks.get(day.isoformat()):
-            n, day = n + 1, day - timedelta(days=1)
+        while (took := bool(self.breaks.get(day.isoformat()))) or day.weekday() > 4:
+            n, day = n + took, day - timedelta(days=1)
         return n
 
 
@@ -549,6 +600,14 @@ class Library(Gtk.Window):
                                     f"{some(got.solved, 'puzzle')} solved", "note"), False, False, 0)
         top.pack_start(facts, True, True, 0)
         box.pack_start(top, False, False, 0)
+        rows.pack_start(make_label("Your friends", "title"), False, False, 0)
+        rows.pack_start(make_label("Click one to call it over. You get closer with pats, treats, games, puzzles and breaks, "
+                                   "a little each day.", "note", width=90), False, False, 0)
+        rows.pack_start(self.in_columns([self.friend(pet) for pet in P.PETS], 3), False, False, 0)
+        gifts = [icon for pet in P.PETS for icon, _ in C.GIFTS[pet][:got.gifts.get(pet, 0)]]
+        if gifts:
+            rows.pack_start(make_label("Gifts from best friends", "title"), False, False, 0)
+            rows.pack_start(make_label("  ".join(gifts), "gifts", width=40), False, False, 0)
         rows.pack_start(make_label("What should pets wear?", "title"), False, False, 0)
         buttons = []
         choices = [("season", "Seasonal"), ("none", "Nothing")] + [(k, P.OUTFITS[k]) for k in UNLOCKS]
@@ -559,7 +618,6 @@ class Library(Gtk.Window):
             b.set_sensitive(not locked)
             buttons.append(b)
         rows.pack_start(self.in_columns(buttons, 4), False, False, 0)
-        rows.pack_start(make_label("Earn hearts with pats, treats, games and breaks.", "note"), False, False, 0)
         rows.pack_start(make_label("Your birthday", "title"), False, False, 0)
         mine = app.cfg["birthday"]
         if mine:
@@ -568,10 +626,25 @@ class Library(Gtk.Window):
         else:
             line = Gtk.Box(spacing=8 * S)
             self.when = Gtk.Entry(placeholder_text="Like 14 March", max_length=20, width_chars=18)
+            # Left alone until it's clicked: with the cursor in it, the page would scroll down to it.
+            self.when.set_can_focus(False)
+            self.when.connect("button-press-event", lambda e, _: e.set_can_focus(True) or e.grab_focus())
             self.when.connect("activate", lambda e: self.set_birthday(e.get_text()))
             line.pack_start(self.when, False, False, 0)
             line.pack_start(make_button("Save", lambda: self.set_birthday(self.when.get_text()), "main"), False, False, 0)
             rows.pack_start(line, False, False, 0)
+
+    def friend(self, pet):
+        """A pet with how close you are. Clicking it calls it over."""
+        b, row = make_button("", lambda: self.app.call(pet), "friend"), Gtk.Box(spacing=8 * S)
+        b.remove(b.get_child())
+        row.pack_start(Gtk.Image.new_from_pixbuf(to_pixbuf(P.face(pet, 42 * S))), False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        words.pack_start(make_label(P.PETS[pet]["name"]), False, False, 0)
+        words.pack_start(make_label(self.app.progress.friendship(pet), "note"), False, False, 0)
+        row.pack_start(words, True, True, 0)
+        b.add(row)
+        return b
 
     def set_birthday(self, text):
         found = birthday(text) if text else None
@@ -620,7 +693,7 @@ class Bubble(Popup):
         box = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9 * S), "card", pet)
 
         top = Gtk.Box(spacing=8 * S)
-        top.pack_start(styled(Gtk.Label(label=C.KINDS.get(kind, "Special day")), "chip", group), False, False, 0)
+        top.pack_start(styled(Gtk.Label(label=C.KINDS.get(kind) or SPECIAL[kind]), "chip", group), False, False, 0)
         top.pack_start(styled(Gtk.Label(label=P.PETS[pet]["name"]), "who"), False, False, 0)
         top.pack_end(make_button("×", lambda: self.on_event(BYE), "round"), False, False, 0)
         if save:
@@ -1063,13 +1136,14 @@ class Buddy(Gtk.Application):
         self.badge.vanish()
         self.schedule(self.gap())
 
-    def start_visit(self):
+    def start_visit(self, pet=None):
+        """Bring over the pet in the corner with what it has, or the given one."""
         if self.script is None:
             if self.timer:
                 GLib.source_remove(self.timer)
                 self.timer = 0
-            called = self.badge.pet
-            if self.badge.tag and not self.opts.kind:
+            called = pet or self.badge.pet
+            if self.badge.tag and not pet and not self.opts.kind:
                 self.opts.kind = "day" if self.badge.tag in ("newyear", "birthday") else self.badge.tag
             self.badge.vanish()
             self.event = None
@@ -1086,6 +1160,15 @@ class Buddy(Gtk.Application):
             self.start_visit()
         else:
             self.jump = True                 # the next frame switches over
+
+    def call(self, pet):
+        """Bring this pet over, also if another one is out."""
+        self.library.hide()
+        self.pausing = False
+        if self.script is None:
+            self.start_visit(pet)
+        else:
+            self.pet, self.jump = pet, True
 
     jump = False
 
@@ -1170,15 +1253,19 @@ class Buddy(Gtk.Application):
 
     def earn(self, hearts=0, solved=0, breaks=0):
         """Add to the friendship totals, and mention it in the next bubble."""
-        new = self.progress.add(hearts, solved, breaks)
+        before = self.progress.level(self.pet)
+        new = self.progress.add(hearts, solved, breaks, self.pet)
+        level, days, news = self.progress.level(self.pet), self.progress.streak(), []
+        if level > before:
+            news.append(f"{P.PETS[self.pet]['name']} is your {LEVELS[level - 1][1].lower()} now!")
         if new:
-            self.flash = f"New outfit unlocked: {new.lower()}! Find it under Friends in settings."
+            news.append(f"New outfit unlocked: {new.lower()}! Find it under Friends in settings.")
+        if breaks and days in STREAKS and self.progress.today() == breaks:
+            news.append(f"{days} days in a row with a break. That calls for confetti!")
+            self.celebrate()
+        if news:
+            self.flash = " ".join(news)
         elif breaks:
-            days = self.progress.streak()
-            if days in STREAKS and self.progress.today() == breaks:
-                self.flash = f"{days} days in a row with a break. That calls for confetti!"
-                self.celebrate()
-                return
             self.flash = f"{some(self.progress.today(), 'break')} today" + (f" · {days}-day streak" if days > 1 else "")
         elif solved:
             self.flash = f"{some(self.progress.solved, 'puzzle')} solved so far"
@@ -1665,8 +1752,13 @@ class Buddy(Gtk.Application):
             else:
                 yield from self.walk(spot, 300 if stay else 150)
         self.sound()
-        items = 0
-        while True:
+        items, leave = 0, False
+        if not stay and self.opts.kind != "day":
+            yield from self.greet()
+            if not self.opts.kind and not self.smart and self.progress.next_gift(self.pet) and random.random() < GIFT:
+                leave = (yield from self.do_gift("gift")) != NEXT
+                self.bubble.hide()
+        while not leave:
             items += 1
             self.last = self.working() and items >= WORK_ITEMS
             kind = self.new_kind()
@@ -1692,6 +1784,52 @@ class Buddy(Gtk.Application):
             self.pausing = False
             self.paused_until = time.monotonic() + 3600
             GLib.idle_add(lambda: self.schedule(60) and False)
+
+    # ---- friendship --------------------------------------------------------
+    def greet(self):
+        """Friends are happy to see you, and good friends show off a trick. At work a hop will do."""
+        level = self.progress.level(self.pet)
+        if level > 1 and not self.smart:
+            yield from getattr(self, "trick_" + TRICKS[self.pet])()
+        elif level:
+            yield from self.hop(1)
+
+    def turned(self, angle, dx=0, up=0):
+        """Draw the pet turned around its middle, on a canvas with room for that."""
+        room = SIZE // 4
+        big = P.Image.new("RGBA", (SIZE + 2 * room,) * 2)
+        big.paste(P.render(self.pet, SIZE, "happy", 0, self.outfit()), (room, room))
+        pic = to_pixbuf(big.rotate(-angle, P.Image.BICUBIC, center=(room + SIZE / 2, room + SIZE * 0.6)))
+        self.body.paint(pic, self.x + dx - pic.get_width() / 2, self.floor - SIZE + FOOT - room - up)
+
+    def trick_flip(self):
+        for i in range(19):
+            self.turned(-20 * i, up=math.sin(i / 18 * math.pi) * 70 * S)
+            yield
+
+    def trick_roll(self):
+        for i in range(37):
+            k = math.sin(i / 36 * math.pi)       # to the right and back again
+            self.turned(360 * k, dx=k * SIZE * 0.9)
+            yield
+
+    def trick_spin(self):
+        pic = self.picture("happy")
+        for i in range(25):
+            turn = math.cos(i / 24 * 2 * math.tau)
+            w = max(4, round(pic.get_width() * abs(turn)))
+            thin = pic.scale_simple(w, pic.get_height(), GdkPixbuf.InterpType.BILINEAR)
+            self.body.paint(thin if turn > 0 else thin.flip(True), self.x - w / 2,
+                            self.floor - pic.get_height() + FOOT - math.sin(i / 24 * math.pi) * 30 * S)
+            yield
+
+    def do_gift(self, kind):
+        icon, name = self.progress.next_gift(self.pet)
+        self.progress.take_gift(self.pet)
+        yield from self.hop(1)
+        ev = yield from self.read(kind, f"I brought you {name}. It's on your Friends page now.", [("thanks", "Thank you!")],
+                                  head=f"{icon}  For you!", happy=True)
+        return NEXT if ev == "thanks" else ev
 
     def fetch_in(self, spot):
         """The dog's way in: a ball rolls past, and it runs after it and brings it back."""
